@@ -96,6 +96,17 @@ def _without_password(user_data):
     user_data.pop('password', None)
     return user_data
 
+
+# What one account may not read about another in the user list, unless it is staff
+_PRIVATE_FIELDS = ('email', 'sid', 'grade_data', 'ap_exam', 'game_profile')
+
+
+def _without_private_fields(user_data):
+    """Strip what is between a user and staff (contact details, grades, exam scores)."""
+    for field in _PRIVATE_FIELDS:
+        user_data.pop(field, None)
+    return user_data
+
 class UserAPI:
     class _ID(Resource):  # Individual identification API operation
         @token_required()
@@ -303,6 +314,8 @@ class UserAPI:
             json_ready = []
             for user in users:
                 user_data = _without_password(user.read())
+                if current_user.id != user.id and not current_user.is_staff():
+                    _without_private_fields(user_data)
                 # Add access control
                 if current_user.is_admin() or current_user.id == user.id:
                     user_data['access'] = ['rw'] # read-write access control 
