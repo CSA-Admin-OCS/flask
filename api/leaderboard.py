@@ -96,6 +96,9 @@ class ElementaryLeaderboardItemAPI(Resource):
 		if not event:
 			return {'message': 'Event not found'}, 404
 
+		if event._user_id != g.current_user.id and not g.current_user.is_staff():
+			return {'message': 'Permission denied'}, 403
+
 		if not event.delete():
 			return {'message': 'Failed to delete event'}, 500
 
