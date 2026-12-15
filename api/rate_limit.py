@@ -5,9 +5,11 @@ issue). The file gives each one a limit in "rate_limits": at most "max" requests
 request (api/access.py puts it first) and refuses one over its limit with 429 and a Retry-After, whether or not the
 caller has an account.
 
-Who a visitor is: the client address. Flask sits behind nginx, which passes the address it saw as X-Real-IP, so that
-header is believed only when the request itself comes from an address that is not on the public internet (loopback or
-private: the proxy). A request that reaches Flask from a public address is never believed about its own header, so it can not give itself a new address.
+Who a visitor is: the account, when the caller is signed in, so a whole class behind one school address is not one
+visitor. A caller with no account is the client address. Flask sits behind nginx, which passes the address it saw as
+X-Real-IP, so that header is believed only when the request itself comes from an address that is not on the public
+internet (loopback or private: the proxy). A request that reaches Flask from a public address is never believed about
+its own header, so it can not give itself a new address.
 
 The counts are kept in this process, as the limit for guests is (api/authorize.py): with several workers a visitor can
 make that many requests on each. It stops one visitor flooding a route; it does not meter exactly.
@@ -19,9 +21,10 @@ from collections import deque
 
 from flask import jsonify, request
 
+from api.authorize import identify
 from model import permissions
 
-_recent = {}  # (address, method, route) -> (when recent requests were made, the window in seconds)
+_recent = {}  # (visitor, method, route) -> (when recent requests were made, the window in seconds)
 _lock = threading.Lock()
 _MOST_KEPT = 5000  # visitors and requests counted at once, before the quiet ones are forgotten
 
@@ -40,6 +43,17 @@ def client_address():
         except ValueError:
             pass
     return peer
+
+
+def visitor():
+    """Who is making this request, for counting: the account when there is one, else the client address."""
+    try:
+        user, _ = identify()
+    except Exception:  # the limit must never be the reason a request fails: count the address instead
+        user = None
+    if user is not None:
+        return ("account", user.id)
+    return ("address", client_address())
 
 
 def seconds_to_wait(key, limit, seconds, now=None):
@@ -66,7 +80,7 @@ def check_limit():
     if limit is None:
         return None
     maximum, seconds = limit
-    wait = seconds_to_wait((client_address(), request.method, request.url_rule.rule), maximum, seconds)
+    wait = seconds_to_wait((visitor(), request.method, request.url_rule.rule), maximum, seconds)
     if wait == 0:
         return None
     return (jsonify({"message": f"Too many requests. Try again in {wait} seconds.", "data": None, "error": "Too Many Requests"}),

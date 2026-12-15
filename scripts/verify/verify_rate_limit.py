@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Verify the visitor rate limit (api/rate_limit.py) on a small app, with the real permissions.json.
 
-  1. Who a visitor is: the client address, believed from X-Real-IP only when the peer is a private or loopback address.
+  1. Who a visitor is: the account when signed in, else the client address, believed from X-Real-IP only when the peer is
+     not on the public internet.
   2. The window: a request over its limit waits, an older one drops out, visitors and requests are counted apart.
   3. In a request: a public_restricted request is refused with 429 and a Retry-After once over its limit, whoever asks,
      and a request with no limit never is.
@@ -76,7 +77,7 @@ def main():
         hits["limited"] += 1
         return "answered"
 
-    @app.route("/api/feedback/", methods=["POST"])  # public_restricted, 5 an hour
+    @app.route("/api/feedback/", methods=["POST"])  # public_restricted, 20 an hour
     def feedback():
         return "answered"
 
@@ -118,6 +119,34 @@ def main():
           and [call("/api/ainpc/test", method="OPTIONS", visitor="203.0.113.81").status_code != 429 for _ in range(max_get + 3)] == [True] * (max_get + 3))
     with app.test_request_context("/nowhere"):
         check("a request with no route is left to Flask: the limit has nothing to say", rate_limit.check_limit() is None)
+
+    # ---- 3b. a signed-in caller is counted as the account, not the address
+    class Account:
+        def __init__(self, id):
+            self.id = id
+
+    who = {"user": None}
+    real_identify = rate_limit.identify
+    rate_limit.identify = lambda: (who["user"], None)
+    rate_limit._recent.clear()
+    try:
+        classroom = "203.0.113.200"  # one school address for everyone below
+        results = {}
+        for student in (1, 2, 3):
+            who["user"] = Account(student)
+            results[student] = [call("/api/ainpc/test", visitor=classroom).status_code for _ in range(max_get)]
+        check("students behind one school address each have a limit of their own", all(codes == [200] * max_get for codes in results.values()), str(results))
+        who["user"] = Account(1)
+        check("one account is counted as one, whatever address it comes from",
+              call("/api/ainpc/test", visitor="203.0.113.201").status_code == 429 and call("/api/ainpc/test", visitor=classroom).status_code == 429)
+        who["user"] = None
+        check("callers with no account are counted by address, and an account's use does not count against the address",
+              [call("/api/ainpc/test", visitor=classroom).status_code for _ in range(max_get)] == [200] * max_get and call("/api/ainpc/test", visitor=classroom).status_code == 429)
+        rate_limit.identify = lambda: (_ for _ in ()).throw(RuntimeError("the login check failed"))
+        check("if the caller can not be identified the request is counted by address and still answered", call("/api/ainpc/test", visitor="203.0.113.202").status_code == 200)
+    finally:
+        rate_limit.identify = real_identify
+        rate_limit._recent.clear()
 
     # ---- 4. forgetting
     rate_limit._recent.clear()
