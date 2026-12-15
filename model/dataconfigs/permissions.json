@@ -147,6 +147,7 @@
     "/api/user/preferences": { "POST": "signed_in", "DELETE": "signed_in" },
     "/api/user/reverify": { "POST": "signed_in" },
     "/api/user/section": { "POST": "signed_in", "DELETE": "signed_in" },
+    "/api/user/sessions/revoke": { "POST": "signed_in" },
     "/api/user/skill-snapshot": { "POST": "signed_in" },
     "/api/user/{}": { "POST": "staff" },
     "/api/users": { "POST": "admin" },
