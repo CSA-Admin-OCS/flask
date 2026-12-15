@@ -20,6 +20,8 @@ boto3
 pypdf
 cryptography
 python-docx
+torch
+torchvision
 # ---------------------------------------------------------
 # Face Recognition & ML Dependencies
 # ---------------------------------------------------------
