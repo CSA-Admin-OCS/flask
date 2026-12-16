@@ -87,7 +87,7 @@
     "POST /api/ainpc/reset": { "max": 20, "seconds": 60 },
     "GET /api/ainpc/status/<session_id>": { "max": 60, "seconds": 60 },
     "GET /api/ainpc/test": { "max": 60, "seconds": 60 },
-    "POST /api/feedback/": { "max": 5, "seconds": 3600 }
+    "POST /api/feedback/": { "max": 20, "seconds": 3600 }
   },
   "legacy_open": [],
   "open_in_development": [
@@ -147,6 +147,7 @@
     "/api/user/preferences": { "POST": "signed_in", "DELETE": "signed_in" },
     "/api/user/reverify": { "POST": "signed_in" },
     "/api/user/section": { "POST": "signed_in", "DELETE": "signed_in" },
+    "/api/user/sessions/revoke": { "POST": "signed_in" },
     "/api/user/skill-snapshot": { "POST": "signed_in" },
     "/api/user/{}": { "POST": "staff" },
     "/api/users": { "POST": "admin" },
