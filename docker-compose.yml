@@ -23,7 +23,7 @@ services:
     build: ./runner
     cap_drop:
       - ALL
-    mem_limit: 512m
+    mem_limit: 1g  # each run that imports torch uses ~350 MB, and the 2 gunicorn workers can run two at once
     cpus: "1.0"
     pids_limit: 128
     restart: unless-stopped

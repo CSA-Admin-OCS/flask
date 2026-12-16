@@ -1,2 +1,8 @@
 flask
 gunicorn
+# PyTorch for the ML lessons (/ml/intro). The CPU-only build: the default Linux wheel
+# adds GBs of CUDA libraries that this container cannot use. numpy stops torch from
+# printing a "Failed to initialize NumPy" warning into every student's output.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+numpy

@@ -23,7 +23,9 @@ def run_python():
                 text=True,
                 timeout=5,
                 cwd="/tmp",  # Force working directory to /tmp
-                env={"HOME": "/tmp", "PATH": "/usr/bin:/usr/local/bin"}  # Restricted environment
+                # Restricted environment. One thread: torch otherwise starts one per host core,
+                # and every thread counts against the container's pids_limit.
+                env={"HOME": "/tmp", "PATH": "/usr/bin:/usr/local/bin", "OMP_NUM_THREADS": "1"}
             )
             output = result.stdout + result.stderr
         except subprocess.TimeoutExpired:
