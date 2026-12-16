@@ -121,7 +121,7 @@ themselves, so a new route can never become open by sitting under a path.
 | `groups` | Names for sets of roles, such as `staff` for Admin and Teacher. Every role must be one `account_types.json` has. `signed_in` is built in: any active account. |
 | `free` | Anyone, with or without an account, on purpose: the home page, login, sign-up. |
 | `public_restricted` | Anyone, on purpose, but the route runs code or spends a provider's credit, so it is held to a rate limit. Nothing goes here until it has been reviewed to run in a sandbox and under one, and the loader refuses a request with no entry in `rate_limits`. |
-| `rate_limits` | For each `public_restricted` request, the most one visitor may make in a number of seconds: `"POST /api/feedback/": { "max": 5, "seconds": 3600 }`. Both are whole numbers, 1 or more. |
+| `rate_limits` | For each `public_restricted` request, the most one visitor may make in a number of seconds: `"POST /api/feedback/": { "max": 20, "seconds": 3600 }`. Both are whole numbers, 1 or more. |
 | `legacy_open` | Anyone, because it has always been so and nobody has yet decided that it should be. Groups of requests, each with an `owner`. The aim is for this list to get shorter: each request moves to `free`, or gets a path rule that needs an account. |
 | `device_key` | A device that sends the device key. The route checks the key. |
 | `session` | A page behind the Flask session login. |
@@ -139,13 +139,14 @@ make, a session page and a device route are each written out one by one, and cov
 **What is `public_restricted`:** the NPC game's five requests (`/api/ainpc/...`), which the game engine uses for
 players with no account, and `POST /api/feedback/`, which the feedback form allows from "Anonymous". Both spend
 something (a provider's credit, a GitHub issue), so each has a limit: the NPC chat 20 requests a minute from one
-visitor, and the feedback form 5 posts an hour. `legacy_open` is empty today.
+visitor, and the feedback form 20 posts an hour. `legacy_open` is empty today.
 
-**Who a visitor is (`api/rate_limit.py`).** The client address. nginx passes the address it saw as `X-Real-IP`, and
+**Who a visitor is (`api/rate_limit.py`).** The account, when the caller is signed in, so a class behind one school
+address is not one visitor. A caller with no account is the client address. nginx passes the address it saw as `X-Real-IP`, and
 Flask believes that header only when the request itself comes from an address that is not on the public internet (the
 proxy: loopback or private). A request that reaches Flask from a public address is never believed about its header, so
 it can not give itself a new address. If Flask is ever reached without nginx in front of it on a private address, every
-visitor shares the peer's address and so one limit: that fails closed, for spend. The counts are kept in the process, as
+caller with no account shares the peer's address and so one limit: that fails closed, for spend. The counts are kept in the process, as
 the limit for guests is, so with several workers a visitor can make that many requests on each. A request over its
 limit is answered `429` with a `Retry-After`, whether or not the caller has an account.
 

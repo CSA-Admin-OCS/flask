@@ -14,6 +14,7 @@ from model import account_types, guest_window, role_attestation
 from model.google_token import verified_google_email
 from model.github import GitHubUser
 import os
+import flask_login
 
 user_api = Blueprint('user_api', __name__,
                    url_prefix='/api')
@@ -106,6 +107,50 @@ def _without_private_fields(user_data):
     for field in _PRIVATE_FIELDS:
         user_data.pop(field, None)
     return user_data
+
+def login_token(user):
+    """The login cookie's token: the uid and token_version, expiring with the cookie's max_age.
+
+    token_version is checked on every request in auth_required; see model/user.py's
+    token_version column comment.
+    """
+    return jwt.encode(
+        {
+            "_uid": user._uid,
+            "token_version": user.token_version,
+            "exp": datetime.utcnow() + timedelta(seconds=current_app.config["JWT_TOKEN_MAX_AGE"]),
+        },
+        current_app.config["SECRET_KEY"],
+        algorithm="HS256"
+    )
+
+
+def set_login_cookie(resp, token, max_age):
+    """Sets the login cookie on resp; max_age=0 removes it. Login, logout and sign-out-elsewhere
+    share it, so all three write the same cookie (a delete that differs in domain or path
+    deletes nothing)."""
+    if os.environ.get('IS_PRODUCTION', 'false').lower() == 'true':
+        resp.set_cookie(
+            current_app.config["JWT_TOKEN_NAME"],
+            token,
+            max_age=max_age,
+            secure=True,
+            httponly=True,
+            path='/',
+            samesite='None',
+            domain='.opencodingsociety.com'
+        )
+    else:
+        resp.set_cookie(
+            current_app.config["JWT_TOKEN_NAME"],
+            token,
+            max_age=max_age,
+            secure=False,
+            httponly=False,  # Set to True for more security if JS access not needed
+            path='/',
+            samesite='Lax'
+        )
+
 
 class UserAPI:
     class _ID(Resource):  # Individual identification API operation
@@ -523,17 +568,7 @@ class UserAPI:
                         # client-side max_age (previously the token never expired by JWT
                         # semantics at all). token_version is checked on every request in
                         # auth_required -- see model/user.py's token_version column comment.
-                        token = jwt.encode(
-                            {
-                                "_uid": user._uid,
-                                "token_version": user.token_version,
-                                "exp": datetime.utcnow() + timedelta(seconds=current_app.config["JWT_TOKEN_MAX_AGE"]),
-                            },
-                            current_app.config["SECRET_KEY"],
-                            algorithm="HS256"
-                        )
-                        # Return JSON response with cookie
-                        is_production = os.environ.get('IS_PRODUCTION', 'false').lower() == 'true'
+                        token = login_token(user)
                         
                         state = user.verification_state
                         # Create JSON response
@@ -556,29 +591,7 @@ class UserAPI:
                         if statement:
                             response_data["role_attestation"] = statement
                         resp = jsonify(response_data)
-                        
-                        # Set cookie
-                        if is_production:
-                            resp.set_cookie(
-                                current_app.config["JWT_TOKEN_NAME"],
-                                token,
-                                max_age=current_app.config["JWT_TOKEN_MAX_AGE"],
-                                secure=True,
-                                httponly=True,
-                                path='/',
-                                samesite='None',
-                                domain='.opencodingsociety.com'
-                            )
-                        else:
-                            resp.set_cookie(
-                                current_app.config["JWT_TOKEN_NAME"],
-                                token,
-                                max_age=current_app.config["JWT_TOKEN_MAX_AGE"],
-                                secure=False,
-                                httponly=False,  # Set to True for more security if JS access not needed
-                                path='/',
-                                samesite='Lax'
-                            )
+                        set_login_cookie(resp, token, current_app.config["JWT_TOKEN_MAX_AGE"])
                         return resp
                     except Exception as e:
                         return {
@@ -607,37 +620,32 @@ class UserAPI:
             '''
             try:
                 # The value plays no part in deleting a cookie; max_age=0 does.
-                token = ""
                 resp = Response("Token invalidated successfully")
-                is_production = os.environ.get('IS_PRODUCTION', 'false').lower() == 'true'
-                if is_production:
-                    resp.set_cookie(
-                        current_app.config["JWT_TOKEN_NAME"],
-                        token,
-                        max_age=0,  # Immediately expire the cookie
-                        secure=True,
-                        httponly=True,
-                        path='/',
-                        samesite='None',
-                        domain='.opencodingsociety.com'
-                
-                    )
-                else:
-                    resp.set_cookie(
-                        current_app.config["JWT_TOKEN_NAME"],
-                        token,
-                        max_age=0,  # Immediately expire the cookie
-                        secure=False,
-                        httponly=False,  # Set to True for more security if JS access not needed
-                        path='/',
-                        samesite='Lax'
-                    )
+                set_login_cookie(resp, "", 0)
                 return resp
             except Exception as e:
                 return {
                     "message": "Failed to invalidate token",
                     "error": str(e)
                 }, 500
+
+    class _SignOutElsewhere(Resource):
+        @token_required()
+        def post(self):
+            ''' Sign out on every other browser: from the Security card on the profile.
+
+            Bumps token_version, which ends every login token and Flask-Login session issued so
+            far (the same way a password change does). This browser gets a fresh token, and a
+            fresh session when it had one, so it stays signed in.
+            '''
+            user = g.current_user
+            user.token_version = (user.token_version or 0) + 1
+            db.session.commit()
+            if flask_login.current_user.is_authenticated:
+                flask_login.login_user(user)
+            resp = jsonify({"message": "Signed out everywhere else."})
+            set_login_cookie(resp, login_token(user), current_app.config["JWT_TOKEN_MAX_AGE"])
+            return resp
 
     class _GradeData(Resource):
         """
@@ -1038,6 +1046,7 @@ class UserAPI:
     api.add_resource(_GuestCRUD, '/user/guest')
     api.add_resource(_Section, '/user/section')
     api.add_resource(_Security, '/authenticate')
+    api.add_resource(_SignOutElsewhere, '/user/sessions/revoke')
     api.add_resource(_GradeData, '/grade_data')
     api.add_resource(_APExam, '/apexam')
     api.add_resource(_School, '/school')
