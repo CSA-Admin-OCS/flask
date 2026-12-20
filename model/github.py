@@ -1,5 +1,8 @@
 from flask_restful import Resource
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import threading
+import time
 import requests
 from __init__ import app
 
@@ -45,7 +48,7 @@ class GitHubUser(Resource):
 
         headers = {'Authorization': f'bearer {token}'}
         try:
-            response = requests.post(url, json={'query': query, 'variables': variables}, headers=headers)
+            response = requests.post(url, json={'query': query, 'variables': variables}, headers=headers, timeout=20)
             
             if response.status_code != 200:
                 return {'message': 'GitHub API failed to fetch data'}, response.status_code
@@ -54,18 +57,126 @@ class GitHubUser(Resource):
         except Exception as e:
             return {'message': str(e)}, 500
 
-    MORE_COMMITS_QUERY = """
-    query($owner: String!, $name: String!, $after: String!, $since: GitTimestamp!, $until: GitTimestamp!, $authorId: ID!) {
+    # One repository's commits by one author in a date range, 100 at a time. Asked one repository per request:
+    # additions and deletions are slow for GitHub to work out, and a request that asked for them across many
+    # repositories at once ran past GitHub's time limit and came back 502 for the busiest accounts.
+    REPO_COMMITS_QUERY = """
+    query($owner: String!, $name: String!, $after: String, $since: GitTimestamp!, $until: GitTimestamp!, $authorId: ID!) {
         repository(owner: $owner, name: $name) {
             defaultBranchRef { target { ... on Commit {
                 history(first: 100, after: $after, since: $since, until: $until, author: {id: $authorId}) {
                     pageInfo { hasNextPage endCursor }
-                    nodes { committedDate messageHeadline additions deletions url }
+                    nodes { oid committedDate messageHeadline additions deletions url }
                 }
             } } }
         }
     }
     """
+
+    CONTRIBUTED_REPOS_QUERY = """
+    query($login: String!, $after: String) {
+        user(login: $login) {
+            repositoriesContributedTo(first: 100, after: $after, privacy: PUBLIC, contributionTypes: [COMMIT], includeUserRepositories: true) {
+                pageInfo { hasNextPage endCursor }
+                nodes { name owner { login } pushedAt isPrivate }
+            }
+        }
+    }
+    """
+
+    ORG_REPOS_QUERY = """
+    query($org: String!, $after: String) {
+        organization(login: $org) {
+            repositories(first: 100, after: $after, privacy: PUBLIC, orderBy: {field: PUSHED_AT, direction: DESC}) {
+                pageInfo { hasNextPage endCursor }
+                nodes { name owner { login } pushedAt isPrivate }
+            }
+        }
+    }
+    """
+
+    # Bounds on one get_commit_stats run, which spends the server's own GitHub token. When one is reached the
+    # commits read so far are returned with "incomplete": true, instead of asking GitHub for more.
+    MAX_REPO_PAGES = 3          # 300 repositories from each list is more than any account here has
+    MAX_HISTORY_PAGES = 10      # 1000 of one account's commits in one repository in the range
+    MAX_GRAPHQL_CALLS = 120     # requests to GitHub in all
+    MAX_SECONDS = 22            # no new request after this, so the answer comes inside gunicorn's 30 s timeout
+    MAX_RANGE_DAYS = 400        # about a school year (api/analytics.py refuses a longer range before this)
+    PARALLEL_REQUESTS = 4
+
+    class Budget:
+        """How many more GitHub requests one run may make, and until when; shared by its threads."""
+        def __init__(self, calls, seconds):
+            self.calls, self.deadline, self.lock, self.ran_out = calls, time.monotonic() + seconds, threading.Lock(), False
+
+        def take(self):
+            with self.lock:
+                if self.calls <= 0 or time.monotonic() >= self.deadline:
+                    self.ran_out = True
+                    return False
+                self.calls -= 1
+                return True
+
+    def budgeted_request(self, budget, query, variables):
+        """make_github_graphql_request, or (None, None) when the run's budget is spent."""
+        if not budget.take():
+            return None, None
+        return self.make_github_graphql_request(query, variables)
+
+    def list_repos(self, budget, query, variables, path, since_iso, newest_first=False):
+        """(public repositories pushed to since since_iso, as {"owner", "name"}, None) or (None, (error, status)).
+
+        Only public ones: these requests use the server's token, which can see private repositories, and an OCS uid
+        is not proof that its account owns that GitHub login, so a private repository's commits must never be read
+        here for whoever claims it."""
+        repos, after = [], None
+        for _ in range(self.MAX_REPO_PAGES):
+            data, status_code = self.budgeted_request(budget, query, {**variables, "after": after})
+            if status_code is None:
+                return repos, None
+            if status_code != 200:
+                return None, ({'error': 'Failed to fetch data from GitHub'}, status_code)
+            found = (data or {}).get('data') or {}
+            for key in path:
+                found = found.get(key) or {}
+            for repo in found.get('nodes') or []:
+                if repo.get('isPrivate') is not False:
+                    continue  # public repositories only (and the query asks for no others): see list_repos
+                pushed = repo.get('pushedAt')
+                if pushed and pushed >= since_iso:  # a repository not pushed to since then has no commit in range
+                    repos.append({"owner": repo['owner']['login'], "name": repo['name']})
+                elif newest_first:
+                    return repos, None
+            page = found.get('pageInfo') or {}
+            if not page.get('hasNextPage'):
+                return repos, None
+            after = page['endCursor']
+        budget.ran_out = True  # more repositories than MAX_REPO_PAGES lists
+        return repos, None
+
+    def repo_commits(self, budget, repo, since_iso, until_iso, author_id):
+        """(commits by author_id in repo's default branch in the range, True when that is all of them), or None
+        when GitHub failed twice or the budget ran out before the first page."""
+        commits, after = [], None
+        for _ in range(self.MAX_HISTORY_PAGES):
+            variables = {**repo, "after": after, "since": since_iso, "until": until_iso, "authorId": author_id}
+            data, status_code = self.budgeted_request(budget, self.REPO_COMMITS_QUERY, variables)
+            if status_code not in (200, None):  # GitHub times out now and then on a busy repository: ask once more
+                data, status_code = self.budgeted_request(budget, self.REPO_COMMITS_QUERY, variables)
+            if status_code is None:
+                return (commits, False) if after else None
+            if status_code != 200:
+                return (commits, False) if after else None
+            # GitHub can answer with data and an error together (a commit too big for it to count its lines):
+            # the commits it did return are kept, the missing counts are 0
+            repository = ((data or {}).get('data') or {}).get('repository') or {}
+            history = (((repository.get('defaultBranchRef') or {}).get('target')) or {}).get('history') or {}
+            commits += [c for c in history.get('nodes') or [] if c]
+            page = history.get('pageInfo') or {}
+            if not page.get('hasNextPage'):
+                return commits, True
+            after = page['endCursor']
+        return commits, False  # more than MAX_HISTORY_PAGES pages
 
     def get_commit_stats(self, uid, start_date_str, end_date_str):
         start_date = datetime.strptime(start_date_str, '%Y-%m-%d')
@@ -77,8 +188,12 @@ class GitHubUser(Resource):
         # commits by everyone and keeping this user's missed most of them in busy repos:
         # pages gets thousands of commits a trimester, so only the newest 100 were read and
         # the count fell every day as classmates pushed.
-        id_data, status_code = self.make_github_graphql_request(
-            "query($login: String!) { user(login: $login) { id } }", {"login": uid})
+        if start_date > end_date or (end_date - start_date).days > self.MAX_RANGE_DAYS:
+            return {'error': f'The date range must be in order and at most {self.MAX_RANGE_DAYS} days'}, 400
+        budget = self.Budget(self.MAX_GRAPHQL_CALLS, self.MAX_SECONDS)
+
+        id_data, status_code = self.budgeted_request(
+            budget, "query($login: String!) { user(login: $login) { id } }", {"login": uid})
         if status_code != 200:
             return {'error': 'Failed to fetch data from GitHub'}, status_code
         github_user = ((id_data or {}).get('data') or {}).get('user')
@@ -86,103 +201,61 @@ class GitHubUser(Resource):
             return {'error': f'GitHub user {uid} not found'}, 404
         author_id = github_user['id']
 
-        repo_query = """
-        query($login: String!, $since: GitTimestamp!, $until: GitTimestamp!, $authorId: ID!) {
-        user(login: $login) {
-            repositoriesContributedTo(first: 50, contributionTypes: [COMMIT], includeUserRepositories: true) {
-            nodes {
-                name
-                owner { login }
-                defaultBranchRef {
-                name
-                target {
-                    ... on Commit {
-                    history(first: 100, since: $since, until: $until, author: {id: $authorId}) {
-                        pageInfo { hasNextPage endCursor }
-                        nodes {
-                        committedDate
-                        messageHeadline
-                        additions
-                        deletions
-                        url
-                        }
-                    }
-                    }
-                }
-                }
-            }
-            }
-        }
-        }
-        """
+        # The repositories to read: the ones GitHub lists as contributed to, and every repository of the
+        # organization pushed to in the range. GitHub never lists a fork as contributed to, so a student's
+        # commits in one of the organization's forks were missed.
+        contributed, error = self.list_repos(budget, self.CONTRIBUTED_REPOS_QUERY, {"login": uid},
+                                             ('user', 'repositoriesContributedTo'), start_date_iso)
+        if error:
+            return error
+        org_repos, error = self.list_repos(budget, self.ORG_REPOS_QUERY, {"org": app.config['GITHUB_ORG']},
+                                           ('organization', 'repositories'), start_date_iso, newest_first=True)
+        if error:
+            return error
+        repos, seen = [], set()
+        for repo in contributed + org_repos:
+            key = f"{repo['owner']}/{repo['name']}".lower()
+            if key not in seen:
+                seen.add(key)
+                repos.append(repo)
 
-        variables = {
-            "login": uid,
-            "since": start_date_iso,
-            "until": end_date_iso,
-            "authorId": author_id
-        }
-
-        response_data, status_code = self.make_github_graphql_request(repo_query, variables)
-        
-        if status_code != 200 or not response_data:
-            return {
-                'error': 'Failed to fetch data from GitHub'
-            }, status_code
+        with ThreadPoolExecutor(max_workers=self.PARALLEL_REQUESTS) as pool:
+            results = list(pool.map(lambda repo: self.repo_commits(budget, repo, start_date_iso, end_date_iso, author_id), repos))
 
         details_of_commits = []
-        total_additions = 0
-        total_deletions = 0
-        total_commits = 0
-
-        try:
-            repos = response_data['data']['user']['repositoriesContributedTo']['nodes']
-            for repo in repos:
-                repo_name = f"{repo['owner']['login']}/{repo['name']}"
-                branch = repo.get('defaultBranchRef')
-                if not branch or not branch.get('target'):
+        unread = []
+        incomplete = budget.ran_out
+        counted = set()  # a commit pushed to a repository and to its fork has one oid: count it once
+        for repo, result in zip(repos, results):
+            repo_name = f"{repo['owner']}/{repo['name']}"
+            if result is None:
+                unread.append(repo_name)
+                continue
+            commits, complete = result
+            incomplete = incomplete or not complete
+            for commit in commits:
+                if commit.get('oid') in counted:
                     continue
+                counted.add(commit.get('oid'))
+                details_of_commits.append({
+                    "repository": repo_name,
+                    "date": commit.get('committedDate'),
+                    "message": commit.get('messageHeadline'),
+                    "additions": commit.get('additions') or 0,
+                    "deletions": commit.get('deletions') or 0,
+                    "url": commit.get('url')
+                })
 
-                history = branch['target'].get('history', {})
-                commits = history.get('nodes', [])
-                page = history.get('pageInfo') or {}
-                # More than 100 of this user's commits in one repo: read the rest.
-                while page.get('hasNextPage'):
-                    more, status_code = self.make_github_graphql_request(self.MORE_COMMITS_QUERY, {
-                        "owner": repo['owner']['login'], "name": repo['name'], "after": page['endCursor'],
-                        "since": start_date_iso, "until": end_date_iso, "authorId": author_id})
-                    if status_code != 200:
-                        return {'error': 'Failed to fetch data from GitHub'}, status_code
-                    history = more['data']['repository']['defaultBranchRef']['target']['history']
-                    commits += history.get('nodes', [])
-                    page = history.get('pageInfo') or {}
-
-                for commit in commits:
-                    additions = commit.get('additions', 0)
-                    deletions = commit.get('deletions', 0)
-                    total_additions += additions
-                    total_deletions += deletions
-                    total_commits += 1
-
-                    details_of_commits.append({
-                        "repository": repo_name,
-                        "date": commit.get('committedDate'),
-                        "message": commit.get('messageHeadline'),
-                        "additions": additions,
-                        "deletions": deletions,
-                        "url": commit.get('url')
-                    })
-
-        except Exception as e:
-            return {
-                'error': f'Error processing response: {str(e)}'
-            }, 500
+        if unread and not details_of_commits:
+            return {'error': 'Failed to fetch data from GitHub'}, 502
 
         return {
-            'total_commit_contributions': total_commits,
-            'total_lines_added': total_additions,
-            'total_lines_deleted': total_deletions,
-            'details_of_commits': details_of_commits
+            'total_commit_contributions': len(details_of_commits),
+            'total_lines_added': sum(c['additions'] for c in details_of_commits),
+            'total_lines_deleted': sum(c['deletions'] for c in details_of_commits),
+            'details_of_commits': details_of_commits,
+            'unread_repositories': unread,
+            'incomplete': incomplete or bool(unread)
         }, 200
 
     def search_all(self, query, search_query):

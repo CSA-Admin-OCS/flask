@@ -1,4 +1,5 @@
 from flask import Blueprint, request, jsonify, g
+from werkzeug.exceptions import BadRequest
 from flask_restful import Api, Resource
 from flask_login import current_user, login_required
 from datetime import datetime
@@ -15,8 +16,15 @@ api = Api(analytics_api)
 
 
 
+MAX_RANGE_DAYS = 400  # a school year, with room to spare
+
+
+class DateRangeError(BadRequest):
+    """A date range the API cannot use: a 400 with the reason, not the routes' catch-all 500."""
+
+
 def get_date_range(body):
-    body = body or {}
+    body = body if isinstance(body, dict) else {}
     start_date = body.get('start_date')
     end_date = body.get('end_date')
 
@@ -42,6 +50,16 @@ def get_date_range(body):
         start_date = start_date.strftime('%Y-%m-%d')
         end_date = end_date.strftime('%Y-%m-%d')
 
+    # A range the caller sends decides how much the server asks GitHub for with its own token, so it must be two
+    # dates, in order, no longer than about a school year
+    try:
+        start, end = datetime.strptime(str(start_date), '%Y-%m-%d'), datetime.strptime(str(end_date), '%Y-%m-%d')
+    except ValueError:
+        raise DateRangeError('start_date and end_date must be dates written YYYY-MM-DD')
+    if start > end:
+        raise DateRangeError('start_date must not be after end_date')
+    if (end - start).days > MAX_RANGE_DAYS:
+        raise DateRangeError(f'The date range can be at most {MAX_RANGE_DAYS} days')
     return start_date, end_date
 
 
@@ -58,6 +76,8 @@ class GitHubUserAPI(Resource):
                 return response
 
             return jsonify(response[0])
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 
@@ -73,6 +93,8 @@ class UserProfileLinks(Resource):
                 return response
 
             return jsonify(response[0])
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 
@@ -95,6 +117,8 @@ class UserCommits(Resource):
                 return response
 
             return jsonify(response[0])
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 class UserPrs(Resource):
@@ -116,6 +140,8 @@ class UserPrs(Resource):
                 return response
 
             return jsonify(response[0])
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 
@@ -138,6 +164,8 @@ class UserIssues(Resource):
                 return response
 
             return jsonify(response[0])
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 
@@ -160,6 +188,8 @@ class UserIssueComments(Resource):
                 return response
 
             return jsonify(response[0])
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 
@@ -182,6 +212,8 @@ class UserReceivedIssueComments(Resource):
                 return response
 
             return jsonify(response[0])
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 
@@ -195,6 +227,8 @@ class GitHubOrgUsers(Resource):
                 return response
 
             return jsonify(response[0])
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 
@@ -208,6 +242,8 @@ class GitHubOrgRepos(Resource):
                 return response
 
             return jsonify(response[0])
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
         
@@ -247,6 +283,8 @@ class AdminUserIssues(Resource):
                 'issues': response[0]
             })
 
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 
@@ -288,6 +326,8 @@ class AdminUserCommits(Resource):
                 'commits': response[0]  # Assuming the first item in response contains the commit data
             })
 
+        except DateRangeError:
+            raise
         except Exception as e:
             return {'message': str(e)}, 500
 

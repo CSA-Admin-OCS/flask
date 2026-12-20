@@ -155,6 +155,8 @@ app.config['GITHUB_API_URL'] = 'https://api.github.com'
 app.config['GITHUB_TOKEN'] = os.environ.get('GITHUB_TOKEN') or None
 app.config['GITHUB_TARGET_TYPE'] = os.environ.get('GITHUB_TARGET_TYPE') or 'user'
 app.config['GITHUB_TARGET_NAME'] = os.environ.get('GITHUB_TARGET_NAME') or 'open-coding-society'
+# The organization whose repositories (forks included) count toward a user's commits in analytics
+app.config['GITHUB_ORG'] = os.environ.get('GITHUB_ORG') or 'Open-Coding-Society'
 
 
 # Gemini API settingsa
