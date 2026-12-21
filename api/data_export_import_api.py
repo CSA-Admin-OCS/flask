@@ -7,6 +7,7 @@ Used by db_migrate and db_restore scripts for database migration.
 from flask import Blueprint, request, jsonify, g
 from flask_restful import Api, Resource
 from api.authorize import token_required
+from model import account_types
 from __init__ import db
 
 # Import all models
@@ -19,6 +20,13 @@ from model.study import Study
 from model.persona import Persona, UserPersona
 from model.leaderboard import ScoreCounterEvent, ElementaryLeaderboardEvent
 from model.skill_snapshot import SkillSnapshot
+from model.presence import CameraCheck, PresenceEvent, PresencePeriod, PresenceRoom
+from model.presence_schedule import PresenceSchedule, PresenceScheduleBlock, PresenceScheduleOverride
+from model.rfid_tag import RfidTag
+from model.presence_backup import export_presence, import_presence
+from model.event import Event, EventFile, EventParticipant
+from model.event_backup import export_events, import_events
+from api.request_body import json_object
 
 data_export_import_api = Blueprint('data_export_import_api', __name__, url_prefix='/api/export')
 api = Api(data_export_import_api)
@@ -52,6 +60,21 @@ MIGRATED_MODELS = {
     'leaderboard':              ScoreCounterEvent,
     'elementary_leaderboard':   ElementaryLeaderboardEvent,
     'skill_snapshots':          SkillSnapshot,
+    # Presence system (exported/imported together as one 'presence' bundle,
+    # see model/presence_backup.py)
+    'presence_schedules':          PresenceSchedule,
+    'presence_schedule_blocks':    PresenceScheduleBlock,
+    'presence_rooms':              PresenceRoom,
+    'presence_schedule_overrides': PresenceScheduleOverride,
+    'rfid_tags':                   RfidTag,
+    'presence_periods':            PresencePeriod,
+    'presence_events':             PresenceEvent,
+    'camera_checks':               CameraCheck,
+    # Event Service (exported/imported together as one 'events' bundle,
+    # see model/event_backup.py)
+    'events':                      Event,
+    'event_participants':          EventParticipant,
+    'event_files':                 EventFile,
 }
 
 
@@ -61,7 +84,7 @@ class ExportCounts(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
         counts = {}
@@ -82,6 +105,11 @@ class ExportCounts(Resource):
             counts['user_sections'] = UserSection.query.count()
         except Exception as e:
             counts['user_sections'] = f'error: {e}'
+        try:
+            from model.presence import presence_room_members
+            counts['presence_room_members'] = db.session.query(presence_room_members).count()
+        except Exception as e:
+            counts['presence_room_members'] = f'error: {e}'
 
         return jsonify({'counts': counts})
 
@@ -102,7 +130,7 @@ class ExportAllData(Resource):
         current_user = g.current_user
 
         # Only allow admins to export all data
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required to export data'}, 403
 
         try:
@@ -121,6 +149,8 @@ class ExportAllData(Resource):
                 'leaderboard': self._export_event_table(ScoreCounterEvent),
                 'elementary_leaderboard': self._export_event_table(ElementaryLeaderboardEvent),
                 'skill_snapshots': self._export_skill_snapshots(),
+                'presence': export_presence(),
+                'events': export_events(),
             }
 
             # Add metadata
@@ -287,10 +317,10 @@ class ImportAllData(Resource):
         current_user = g.current_user
 
         # Only allow admins to import data
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required to import data'}, 403
 
-        data = request.get_json()
+        data = json_object()
         if not data:
             return {'message': 'No data provided'}, 400
 
@@ -365,6 +395,14 @@ class ImportAllData(Resource):
             if 'skill_snapshots' in data:
                 results['skill_snapshots'] = self._import_skill_snapshots(data['skill_snapshots'])
 
+            # 13. Presence system: rooms, schedules, tags, periods, events (depend on users)
+            if 'presence' in data:
+                results['presence'] = import_presence(data['presence'])
+
+            # 14. Event Service: events, participants, files (depend on users)
+            if 'events' in data:
+                results['events'] = import_events(data['events'])
+
             return jsonify({
                 'message': 'Import completed',
                 'results': results
@@ -420,7 +458,6 @@ class ImportAllData(Resource):
                     sid=user_data.get('sid'),
                     role=user_data.get('role', 'User'),
                     pfp=user_data.get('pfp'),
-                    kasm_server_needed=user_data.get('kasm_server_needed', False),
                     grade_data=user_data.get('grade_data') or user_data.get('gradeData'),
                     ap_exam=user_data.get('ap_exam') or user_data.get('apExam'),
                     school=user_data.get('school'),
@@ -431,6 +468,9 @@ class ImportAllData(Resource):
                 # Set email via property (not a constructor param)
                 if user_data.get('email'):
                     user.email = user_data.get('email')
+
+                # Keep the account's active/verified state; the constructor leaves it inactive
+                user.restore_state(user_data)
 
                 # Add sections if provided
                 if 'sections' in user_data and user_data['sections']:
@@ -819,7 +859,7 @@ class ExportSections(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         sections = Section.query.all()
         return jsonify({'sections': [s.read() for s in sections], 'count': len(sections)})
@@ -828,7 +868,7 @@ class ExportUsers(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
         # Always use pagination to prevent timeouts
@@ -861,7 +901,7 @@ class ExportTopics(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
         # Always use pagination to prevent timeouts
@@ -884,7 +924,7 @@ class ExportMicroblogs(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
         # Always use pagination to prevent timeouts
@@ -916,7 +956,7 @@ class ExportPosts(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
         # Always use pagination to prevent timeouts
@@ -946,7 +986,7 @@ class ExportClassrooms(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         classrooms = Classroom.query.all()
         result = []
@@ -963,7 +1003,7 @@ class ExportFeedback(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         feedback_items = Feedback.query.all()
         return jsonify({'feedback': [f.read() for f in feedback_items], 'count': len(feedback_items)})
@@ -972,7 +1012,7 @@ class ExportStudy(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         study_records = Study.query.all()
         result = []
@@ -989,7 +1029,7 @@ class ExportPersonas(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
         # Always use pagination to prevent timeouts
@@ -1012,7 +1052,7 @@ class ExportUserPersonas(Resource):
     @token_required()
     def get(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
         # Always use pagination to prevent timeouts
@@ -1072,7 +1112,7 @@ class ExportLeaderboard(Resource):
     """Export the SCORE_COUNTER leaderboard events ('leaderboard' table)."""
     @token_required()
     def get(self):
-        if g.current_user.role != 'Admin':
+        if g.current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         return _export_events(ScoreCounterEvent, 'leaderboard')
 
@@ -1081,7 +1121,7 @@ class ExportElementaryLeaderboard(Resource):
     """Export the elementary leaderboard events."""
     @token_required()
     def get(self):
-        if g.current_user.role != 'Admin':
+        if g.current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         return _export_events(ElementaryLeaderboardEvent, 'elementary_leaderboard')
 
@@ -1090,7 +1130,7 @@ class ExportSkillSnapshots(Resource):
     """Export skill snapshots."""
     @token_required()
     def get(self):
-        if g.current_user.role != 'Admin':
+        if g.current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
         page = request.args.get('page', 1, type=int)
@@ -1125,10 +1165,10 @@ class ImportSections(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         sections_data = data.get('sections', [])
         
         try:
@@ -1145,10 +1185,10 @@ class ImportUsers(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         users_data = data.get('users', [])
         
         try:
@@ -1165,10 +1205,10 @@ class ImportTopics(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         topics_data = data.get('topics', [])
         
         try:
@@ -1185,10 +1225,10 @@ class ImportMicroblogs(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         microblogs_data = data.get('microblogs', [])
         
         try:
@@ -1205,10 +1245,10 @@ class ImportPosts(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         posts_data = data.get('posts', [])
         
         try:
@@ -1225,10 +1265,10 @@ class ImportClassrooms(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         classrooms_data = data.get('classrooms', [])
         
         try:
@@ -1245,10 +1285,10 @@ class ImportFeedback(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         feedback_data = data.get('feedback', [])
         
         try:
@@ -1265,10 +1305,10 @@ class ImportStudy(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         study_data = data.get('study', [])
         
         try:
@@ -1285,10 +1325,10 @@ class ImportPersonas(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         personas_data = data.get('personas', [])
         
         try:
@@ -1305,10 +1345,10 @@ class ImportUserPersonas(Resource):
     @token_required()
     def post(self):
         current_user = g.current_user
-        if current_user.role != 'Admin':
+        if current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
         
-        data = request.get_json()
+        data = json_object()
         user_personas_data = data.get('user_personas', [])
         
         try:
@@ -1324,10 +1364,10 @@ class ImportLeaderboard(Resource):
     """Import SCORE_COUNTER leaderboard events only"""
     @token_required()
     def post(self):
-        if g.current_user.role != 'Admin':
+        if g.current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
-        data = request.get_json()
+        data = json_object()
         try:
             result = ImportAllData()._import_leaderboard(data.get('leaderboard', []))
             db.session.commit()
@@ -1341,10 +1381,10 @@ class ImportElementaryLeaderboard(Resource):
     """Import elementary leaderboard events only"""
     @token_required()
     def post(self):
-        if g.current_user.role != 'Admin':
+        if g.current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
-        data = request.get_json()
+        data = json_object()
         try:
             result = ImportAllData()._import_elementary_leaderboard(
                 data.get('elementary_leaderboard', [])
@@ -1363,10 +1403,10 @@ class ImportSkillSnapshots(Resource):
     """Import skill snapshots only"""
     @token_required()
     def post(self):
-        if g.current_user.role != 'Admin':
+        if g.current_user.role != account_types.admin_role():
             return {'message': 'Admin privileges required'}, 403
 
-        data = request.get_json()
+        data = json_object()
         try:
             result = ImportAllData()._import_skill_snapshots(data.get('skill_snapshots', []))
             db.session.commit()
@@ -1377,6 +1417,60 @@ class ImportSkillSnapshots(Resource):
 
 
 # Register endpoints
+class ExportPresence(Resource):
+    """Export the presence system's tables as one bundle (model/presence_backup.py)."""
+    @token_required()
+    def get(self):
+        if g.current_user.role != account_types.admin_role():
+            return {'message': 'Admin privileges required'}, 403
+        return jsonify({'presence': export_presence()})
+
+
+class ImportPresence(Resource):
+    """Import the presence bundle. Matches people by uid; skips rows that already exist."""
+    @token_required()
+    def post(self):
+        if g.current_user.role != account_types.admin_role():
+            return {'message': 'Admin privileges required'}, 403
+        data = json_object()
+        tables = import_presence(data.get('presence') or {})
+        summary = {
+            'imported': sum(t['imported'] for t in tables.values()),
+            'failed': sum(t['failed'] for t in tables.values()),
+            'skipped': sum(t['skipped'] for t in tables.values()),
+            'errors': [e for t in tables.values() for e in t['errors']],
+            'tables': tables,
+        }
+        return jsonify({'presence': summary, 'message': 'Presence import complete'})
+
+
+class ExportEvents(Resource):
+    """Export the Event Service's tables as one bundle (model/event_backup.py)."""
+    @token_required()
+    def get(self):
+        if g.current_user.role != account_types.admin_role():
+            return {'message': 'Admin privileges required'}, 403
+        return jsonify({'events': export_events()})
+
+
+class ImportEvents(Resource):
+    """Import the events bundle. Matches people by uid and events by page_path; skips rows that already exist."""
+    @token_required()
+    def post(self):
+        if g.current_user.role != account_types.admin_role():
+            return {'message': 'Admin privileges required'}, 403
+        data = json_object()
+        tables = import_events(data.get('events') or {})
+        summary = {
+            'imported': sum(t['imported'] for t in tables.values()),
+            'failed': sum(t['failed'] for t in tables.values()),
+            'skipped': sum(t['skipped'] for t in tables.values()),
+            'errors': [e for t in tables.values() for e in t['errors']],
+            'tables': tables,
+        }
+        return jsonify({'events': summary, 'message': 'Events import complete'})
+
+
 api.add_resource(ExportAllData, '/all')
 api.add_resource(ImportAllData, '/import')
 api.add_resource(ExportCounts, '/counts')
@@ -1395,6 +1489,8 @@ api.add_resource(ExportUserPersonas, '/user_personas')
 api.add_resource(ExportLeaderboard, '/leaderboard')
 api.add_resource(ExportElementaryLeaderboard, '/elementary_leaderboard')
 api.add_resource(ExportSkillSnapshots, '/skill_snapshots')
+api.add_resource(ExportPresence, '/presence')
+api.add_resource(ExportEvents, '/events')
 
 # Chunked import endpoints (POST to same paths as export)
 api.add_resource(ImportSections, '/import/sections')
@@ -1410,3 +1506,5 @@ api.add_resource(ImportUserPersonas, '/import/user_personas')
 api.add_resource(ImportLeaderboard, '/import/leaderboard')
 api.add_resource(ImportElementaryLeaderboard, '/import/elementary_leaderboard')
 api.add_resource(ImportSkillSnapshots, '/import/skill_snapshots')
+api.add_resource(ImportPresence, '/import/presence')
+api.add_resource(ImportEvents, '/import/events')

@@ -1,9 +1,11 @@
-from flask import Blueprint, request, jsonify, current_app, Response, g
+from flask import Blueprint, jsonify, current_app, Response, g
 from flask_restful import Api, Resource # used for REST API building
 from datetime import datetime
 import jwt
 from api.authorize import token_required
+from model import account_types
 from model.user import Section
+from api.request_body import json_object
 
 section_api = Blueprint('section_api', __name__,
                    url_prefix='/api')
@@ -14,10 +16,10 @@ api = Api(section_api)
 class SectionAPI:        
          
     class _CRUD(Resource):  # Users API operation for Create, Read, Update, Delete 
-        @token_required("Admin")
+        @token_required(account_types.admin_role())
         def post(self): # Create method
             ''' Read data for json body '''
-            body = request.get_json()
+            body = json_object()
             
             ''' Avoid garbage in, error checking '''
             # validate section name
@@ -51,17 +53,16 @@ class SectionAPI:
             # return response, a json list of user dictionaries
             return jsonify(json_ready)
         
-        @token_required("Admin")
+        @token_required(account_types.admin_role())
         def delete(self): # Delete Method
-            body = request.get_json()
+            body = json_object()
             abbreviation = body.get('abbreviation')
             section = Section.query.filter_by(_abbreviation=abbreviation).first()
             if section is None:
-                return {'message': f'Section {section} not found'}, 404
-            json = section.read()
-            section.delete() 
+                return {'message': f'Section {abbreviation} not found'}, 404
+            section.delete()
             # 204 is the status code for delete with no json response
-            return f"Deleted user: {json}", 204 # use 200 to test with Postman
+            return '', 204
          
     # building RESTapi endpoint
     api.add_resource(_CRUD, '/section')

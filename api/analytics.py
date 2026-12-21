@@ -3,6 +3,7 @@ from flask_restful import Api, Resource
 from flask_login import current_user, login_required
 from datetime import datetime
 from api.authorize import token_required
+from model import account_types
 from model.github import GitHubUser, GitHubOrg
 from model.user import User
 import time
@@ -15,11 +16,13 @@ api = Api(analytics_api)
 
 
 def get_date_range(body):
+    body = body or {}
     start_date = body.get('start_date')
     end_date = body.get('end_date')
-    
+
     if not start_date or not end_date:
-        today = datetime.today()
+        # Compare whole days: a time of day past midnight on a trimester's last day must still match it
+        today = datetime.today().replace(hour=0, minute=0, second=0, microsecond=0)
         year = today.year
 
         if datetime(year, 6, 15) <= today <= datetime(year, 11, 14):  # Trimester 1
@@ -161,6 +164,7 @@ class UserIssueComments(Resource):
             return {'message': str(e)}, 500
 
 class UserReceivedIssueComments(Resource):
+    @token_required()
     def get(self):
         try:
             current_user = g.current_user
@@ -212,7 +216,7 @@ class AdminUserIssues(Resource):
     def get(self, uid):
         try:
             # Check if the current user is an Admin
-            if g.current_user.role != 'Admin':
+            if g.current_user.role != account_types.admin_role():
                 return {'message': 'Access denied: Admins only.'}, 403
 
             # Fetch the request body to extract date range (if any)
@@ -252,7 +256,7 @@ class AdminUserCommits(Resource):
     def get(self, uid):
         try:
             # Check if the current user has 'Admin' role; if not, deny access with a 403 status
-            if g.current_user.role != 'Admin':
+            if g.current_user.role != account_types.admin_role():
                 return {'message': 'Access denied: Admins only.'}, 403
 
             # Attempt to parse the request's JSON body; if the request does not contain valid JSON, assign an empty dictionary

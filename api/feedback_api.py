@@ -1,9 +1,11 @@
 import os
 import requests
-from flask import Blueprint, request, jsonify, session 
+from flask import Blueprint, jsonify, session
 from flask_restful import Api, Resource
+from api.authorize import identify
 from model.feedback import Feedback
 from __init__ import app, db
+from api.request_body import json_object
 
 feedback_api = Blueprint('feedback_api', __name__, url_prefix='/api/feedback')
 api = Api(feedback_api)
@@ -14,7 +16,7 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 class FeedbackAPI:
     class _Create(Resource):
         def post(self):
-            data = request.get_json()
+            data = json_object()
             title = data.get('title')
             body = data.get('body')
             github_username = data.get('uid', 'Anonymous')
@@ -28,6 +30,11 @@ class FeedbackAPI:
             valid_types = ['Bug', 'Feature Request', 'Inquiry', 'Other']
             label = type if type in valid_types else 'Other'
             author_note = f"_Submitted by @{github_username}_" if github_username != 'Anonymous' else "_Submitted by [Anonymous]_"
+
+            # A repeat click returns the first copy and opens no second GitHub issue.
+            duplicate = Feedback.recent_duplicate(title, body, github_username)
+            if duplicate:
+                return jsonify(duplicate.read())
 
             feedback = Feedback(title, body, type, github_username).create()
 
@@ -67,6 +74,14 @@ class FeedbackAPI:
         
     class _UserFeedback(Resource):
         def get(self, uid):
+            # permissions.json lets any signed-in account reach this route; whose feedback it may read is
+            # decided here: an account's own, or any account's for an Admin.
+            caller, no_login = identify()
+            if caller is None:
+                return no_login
+            if caller.uid != uid and not caller.is_admin():
+                return {"message": "You can only see your own feedback."}, 403
+
             feedbacks = Feedback.query.filter_by(github_username=uid).order_by(Feedback.created_at.desc()).all()
 
             headers = {

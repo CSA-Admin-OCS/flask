@@ -5,8 +5,10 @@ Handles CRUD operations for micro blog posts, replies, reactions, and topics
 from flask import Blueprint, request, jsonify, g
 from flask_restful import Api, Resource
 from api.authorize import token_required
+from model import account_types
 from model.microblog import MicroBlog, Topic
 from __init__ import db
+from api.request_body import json_object
 
 
 microblog_api = Blueprint('microblog_api', __name__, url_prefix='/api')
@@ -22,7 +24,7 @@ class MicroBlogAPI:
        def post(self):
            """Create a new micro blog post"""
            current_user = g.current_user
-           body = request.get_json()
+           body = json_object()
           
            # Validate required fields
            if not body:
@@ -112,7 +114,7 @@ class MicroBlogAPI:
        def put(self):
            """Update a micro blog post"""
            current_user = g.current_user
-           body = request.get_json()
+           body = json_object()
           
            if not body:
                return {'message': 'Request body is required'}, 400
@@ -127,7 +129,7 @@ class MicroBlogAPI:
                return {'message': 'MicroBlog post not found'}, 404
           
            # Check if user owns the post or is admin
-           if microblog._user_id != current_user.id and getattr(current_user, 'role', None) != 'Admin':
+           if microblog._user_id != current_user.id and getattr(current_user, 'role', None) != account_types.admin_role():
                return {'message': 'Permission denied'}, 403
           
            try:
@@ -146,7 +148,7 @@ class MicroBlogAPI:
        def delete(self):
            """Delete a micro blog post"""
            current_user = g.current_user
-           body = request.get_json()
+           body = json_object()
           
            if not body:
                return {'message': 'Request body is required'}, 400
@@ -161,7 +163,7 @@ class MicroBlogAPI:
                return {'message': 'MicroBlog post not found'}, 404
           
            # Check if user owns the post or is admin
-           if microblog._user_id != current_user.id and getattr(current_user, 'role', None) != 'Admin':
+           if microblog._user_id != current_user.id and getattr(current_user, 'role', None) != account_types.admin_role():
                return {'message': 'Permission denied'}, 403
           
            try:
@@ -178,7 +180,7 @@ class MicroBlogAPI:
        def post(self):
            """Add a reply to a micro blog post"""
            current_user = g.current_user
-           body = request.get_json()
+           body = json_object()
           
            if not body:
                return {'message': 'Request body is required'}, 400
@@ -230,7 +232,7 @@ class MicroBlogAPI:
        def post(self):
            """Add a reaction to a micro blog post"""
            current_user = g.current_user
-           body = request.get_json()
+           body = json_object()
 
 
            # --- Debug info (helps diagnose issues) ---
@@ -293,7 +295,7 @@ class MicroBlogAPI:
        def delete(self):
            """Remove a reaction from a micro blog post"""
            current_user = g.current_user
-           body = request.get_json()
+           body = json_object()
           
            if not body:
                return {'message': 'Request body is required'}, 400
@@ -338,10 +340,10 @@ class TopicAPI:
            """Create a new topic for a page (Admin only)"""
            current_user = g.current_user
           
-           if getattr(current_user, 'role', None) != 'Admin':
+           if getattr(current_user, 'role', None) != account_types.admin_role():
                return {'message': 'Permission denied. Admin access required.'}, 403
           
-           body = request.get_json()
+           body = json_object()
           
            if not body:
                return {'message': 'Request body is required'}, 400
@@ -431,10 +433,10 @@ class TopicAPI:
            """Update topic settings (Admin only)"""
            current_user = g.current_user
           
-           if getattr(current_user, 'role', None) != 'Admin':
+           if getattr(current_user, 'role', None) != account_types.admin_role():
                return {'message': 'Permission denied. Admin access required.'}, 403
           
-           body = request.get_json()
+           body = json_object()
           
            if not body:
                return {'message': 'Request body is required'}, 400
