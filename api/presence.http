@@ -407,3 +407,24 @@ Accept: application/json
 ### 45. Leave the room (expect 200; "enrollments": [])
 DELETE {{baseUrl}}/api/presence/enroll/me/{{createRoom.response.body.$.id}}
 Accept: application/json
+
+### 46. The student's own attendance, last 14 days (expect 200; only their own periods)
+GET {{baseUrl}}/api/presence/attendance/me
+Accept: application/json
+
+### 47. A student can't read the room's report (expect 403)
+GET {{baseUrl}}/api/presence/rooms/{{createRoom.response.body.$.id}}/report
+Accept: application/json
+
+### 48. Log in as the Admin or Teacher again (expect 200)
+POST {{baseUrl}}/api/authenticate
+Content-Type: application/json
+Accept: application/json
+
+{
+  "uid": "{{login.request.body.$.uid}}",
+  "password": "{{login.request.body.$.password}}"
+}
+
+### 49. The room's attendance as a spreadsheet (expect 200, text/csv; leave out format for JSON, add from and to for other days)
+GET {{baseUrl}}/api/presence/rooms/{{createRoom.response.body.$.id}}/report?format=csv
