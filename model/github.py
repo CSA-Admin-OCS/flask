@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from flask_restful import Resource
 from datetime import datetime
 from urllib.parse import quote
@@ -56,18 +57,56 @@ class GitHubUser(Resource):
         except Exception as e:
             return {'message': str(e)}, 500
 
-    MORE_COMMITS_QUERY = """
-    query($owner: String!, $name: String!, $after: String!, $since: GitTimestamp!, $until: GitTimestamp!, $authorId: ID!) {
+    # How many commits the account made in each repository in the range. A count is cheap for GitHub, so one
+    # request can cover every repository, and only the ones with commits are read in full.
+    COMMIT_COUNT = """
+        nodes {
+            name
+            owner { login }
+            defaultBranchRef { target { ... on Commit {
+                history(since: $since, until: $until, author: {id: $authorId}) { totalCount }
+            } } }
+        }
+    """
+
+    CONTRIBUTED_REPOS_QUERY = """
+    query($login: String!, $since: GitTimestamp!, $until: GitTimestamp!, $authorId: ID!) {
+        user(login: $login) {
+            repositoriesContributedTo(first: 100, privacy: PUBLIC, contributionTypes: [COMMIT], includeUserRepositories: true) {
+    """ + COMMIT_COUNT + "} } }"
+
+    ORG_REPOS_QUERY = """
+    query($org: String!, $since: GitTimestamp!, $until: GitTimestamp!, $authorId: ID!) {
+        organization(login: $org) {
+            repositories(first: 100, privacy: PUBLIC, orderBy: {field: PUSHED_AT, direction: DESC}) {
+    """ + COMMIT_COUNT + "} } }"
+
+    COMMITS_QUERY = """
+    query($owner: String!, $name: String!, $after: String, $since: GitTimestamp!, $until: GitTimestamp!, $authorId: ID!) {
         repository(owner: $owner, name: $name) {
             defaultBranchRef { target { ... on Commit {
                 history(first: 100, after: $after, since: $since, until: $until, author: {id: $authorId}) {
                     pageInfo { hasNextPage endCursor }
-                    nodes { committedDate messageHeadline additions deletions url }
+                    nodes { oid committedDate messageHeadline additions deletions url }
                 }
             } } }
         }
     }
     """
+
+    def get_repo_commits(self, repo, in_range):
+        """(every commit in the range and by the author that in_range names, 200), or (None, GitHub's error status)."""
+        commits, after = [], None
+        while True:
+            data, status_code = self.make_github_graphql_request(self.COMMITS_QUERY, {
+                "owner": repo['owner']['login'], "name": repo['name'], "after": after, **in_range})
+            if status_code != 200:
+                return None, status_code
+            history = data['data']['repository']['defaultBranchRef']['target']['history']
+            commits += filter(None, history['nodes'])  # null for a commit whose lines GitHub could not count
+            if not history['pageInfo']['hasNextPage']:
+                return commits, 200
+            after = history['pageInfo']['endCursor']
 
     def get_commit_stats(self, uid, start_date_str, end_date_str):
         start_date = datetime.strptime(start_date_str, '%Y-%m-%d')
@@ -86,92 +125,43 @@ class GitHubUser(Resource):
         github_user = ((id_data or {}).get('data') or {}).get('user')
         if not github_user:
             return {'error': f'GitHub user {uid} not found'}, 404
-        author_id = github_user['id']
-
-        repo_query = """
-        query($login: String!, $since: GitTimestamp!, $until: GitTimestamp!, $authorId: ID!) {
-        user(login: $login) {
-            repositoriesContributedTo(first: 50, contributionTypes: [COMMIT], includeUserRepositories: true) {
-            nodes {
-                name
-                owner { login }
-                defaultBranchRef {
-                name
-                target {
-                    ... on Commit {
-                    history(first: 100, since: $since, until: $until, author: {id: $authorId}) {
-                        pageInfo { hasNextPage endCursor }
-                        nodes {
-                        committedDate
-                        messageHeadline
-                        additions
-                        deletions
-                        url
-                        }
-                    }
-                    }
-                }
-                }
-            }
-            }
-        }
-        }
-        """
-
-        variables = {
-            "login": uid,
-            "since": start_date_iso,
-            "until": end_date_iso,
-            "authorId": author_id
-        }
-
-        response_data, status_code = self.make_github_graphql_request(repo_query, variables)
-        
-        if status_code != 200 or not response_data:
-            return {
-                'error': 'Failed to fetch data from GitHub'
-            }, status_code
+        in_range = {"since": start_date_iso, "until": end_date_iso, "authorId": github_user['id']}
 
         details_of_commits = []
-        total_additions = 0
-        total_deletions = 0
-        total_commits = 0
-
         try:
-            repos = response_data['data']['user']['repositoriesContributedTo']['nodes']
-            for repo in repos:
-                repo_name = f"{repo['owner']['login']}/{repo['name']}"
-                branch = repo.get('defaultBranchRef')
-                if not branch or not branch.get('target'):
-                    continue
+            # GitHub never lists a fork as contributed to, and many of the organization's repositories
+            # are forks, so the organization's own list is read as well.
+            repos = {}
+            for query, variables, owner_type, connection in (
+                    (self.CONTRIBUTED_REPOS_QUERY, {"login": uid}, 'user', 'repositoriesContributedTo'),
+                    (self.ORG_REPOS_QUERY, {"org": app.config['GITHUB_ORG']}, 'organization', 'repositories')):
+                data, status_code = self.make_github_graphql_request(query, {**variables, **in_range})
+                if status_code != 200:
+                    return {'error': 'Failed to fetch data from GitHub'}, status_code
+                for repo in data['data'][owner_type][connection]['nodes']:
+                    branch = repo.get('defaultBranchRef')
+                    if branch and branch['target']['history']['totalCount']:
+                        repos[f"{repo['owner']['login']}/{repo['name']}"] = repo
 
-                history = branch['target'].get('history', {})
-                commits = history.get('nodes', [])
-                page = history.get('pageInfo') or {}
-                # More than 100 of this user's commits in one repo: read the rest.
-                while page.get('hasNextPage'):
-                    more, status_code = self.make_github_graphql_request(self.MORE_COMMITS_QUERY, {
-                        "owner": repo['owner']['login'], "name": repo['name'], "after": page['endCursor'],
-                        "since": start_date_iso, "until": end_date_iso, "authorId": author_id})
-                    if status_code != 200:
-                        return {'error': 'Failed to fetch data from GitHub'}, status_code
-                    history = more['data']['repository']['defaultBranchRef']['target']['history']
-                    commits += history.get('nodes', [])
-                    page = history.get('pageInfo') or {}
+            # In parallel, because GitHub takes seconds to work out the lines changed in each repository
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                histories = list(pool.map(lambda repo: self.get_repo_commits(repo, in_range), repos.values()))
 
+            # A fork carries its parent's commits, with the same oid: count each commit once
+            counted = set()
+            for repo_name, (commits, status_code) in zip(repos, histories):
+                if status_code != 200:
+                    return {'error': 'Failed to fetch data from GitHub'}, status_code
                 for commit in commits:
-                    additions = commit.get('additions', 0)
-                    deletions = commit.get('deletions', 0)
-                    total_additions += additions
-                    total_deletions += deletions
-                    total_commits += 1
-
+                    if commit['oid'] in counted:
+                        continue
+                    counted.add(commit['oid'])
                     details_of_commits.append({
                         "repository": repo_name,
                         "date": commit.get('committedDate'),
                         "message": commit.get('messageHeadline'),
-                        "additions": additions,
-                        "deletions": deletions,
+                        "additions": commit.get('additions', 0),
+                        "deletions": commit.get('deletions', 0),
                         "url": commit.get('url')
                     })
 
@@ -181,9 +171,9 @@ class GitHubUser(Resource):
             }, 500
 
         return {
-            'total_commit_contributions': total_commits,
-            'total_lines_added': total_additions,
-            'total_lines_deleted': total_deletions,
+            'total_commit_contributions': len(details_of_commits),
+            'total_lines_added': sum(c['additions'] for c in details_of_commits),
+            'total_lines_deleted': sum(c['deletions'] for c in details_of_commits),
             'details_of_commits': details_of_commits
         }, 200
 
