@@ -130,7 +130,10 @@ def read_local_data_from_db():
             print(f"    Found {len(all_data['classrooms'])} classrooms")
 
             feedback_items = Feedback.query.all()
-            all_data['feedback'] = [f.read() for f in feedback_items]
+            all_data['feedback'] = [
+                {**f.read(), 'created_at': f.created_at.isoformat() if f.created_at else None}  # JSON has no dates
+                for f in feedback_items
+            ]
             print(f"    Found {len(all_data['feedback'])} feedback records")
 
             study_records = Study.query.all()
