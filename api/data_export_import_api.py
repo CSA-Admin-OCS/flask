@@ -587,7 +587,7 @@ class ImportAllData(Resource):
                     page_url=post_data.get('pageUrl') or post_data.get('page_url'),
                     page_title=post_data.get('pageTitle') or post_data.get('page_title')
                 )
-                created = post.create()
+                created = post.restore_dates(post_data).create()
                 if created:
                     old_id = post_data.get('id')
                     if old_id:
@@ -597,8 +597,8 @@ class ImportAllData(Resource):
                 failed += 1
                 errors.append(f"Post: {str(e)}")
 
-        # Second pass: replies
-        for reply_data in replies:
+        # Second pass: replies, oldest first, so a reply to a reply finds its parent
+        for reply_data in sorted(replies, key=lambda reply: reply.get('id') or 0):
             try:
                 user_uid = reply_data.get('userUid')
                 user = User.query.filter_by(_uid=user_uid).first() if user_uid else None
@@ -617,7 +617,9 @@ class ImportAllData(Resource):
                     content=reply_data.get('content'),
                     parent_id=new_parent_id
                 )
-                reply.create()
+                created = reply.restore_dates(reply_data).create()
+                if created:
+                    id_mapping[reply_data.get('id')] = created.id
                 imported += 1
             except Exception as e:
                 failed += 1

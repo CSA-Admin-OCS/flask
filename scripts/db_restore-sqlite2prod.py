@@ -229,6 +229,24 @@ def _upload_batch(url, data_type, batch, headers, cookies):
         return 0, len(batch), [str(e)]
 
 
+def post_batches(posts):
+    """Batches of posts with each post's replies in its own batch: the server can only attach a reply
+    to a parent in the same request. A batch passes BATCH_SIZE only for a thread larger than that."""
+    parents = {p.get('id'): p.get('parentId') for p in posts}
+    threads = {}
+    for post in posts:
+        root = post.get('id')
+        while parents.get(root) in parents:
+            root = parents[root]
+        threads.setdefault(root, []).append(post)
+    batches = [[]]
+    for thread in threads.values():
+        if batches[-1] and len(batches[-1]) + len(thread) > BATCH_SIZE:
+            batches.append([])
+        batches[-1].extend(thread)
+    return batches
+
+
 def import_all_data(all_data, cookies):
     """Upload all data to production, batching large datasets.
 
@@ -249,7 +267,8 @@ def import_all_data(all_data, cookies):
         use_batching = data_type in LARGE_DATA_TYPES and len(data_list) > BATCH_SIZE
 
         if use_batching:
-            batches = [data_list[i:i + BATCH_SIZE] for i in range(0, len(data_list), BATCH_SIZE)]
+            batches = (post_batches(data_list) if data_type == 'posts' else
+                       [data_list[i:i + BATCH_SIZE] for i in range(0, len(data_list), BATCH_SIZE)])
             print(f"  Uploading {data_type} ({len(data_list)} records in batches of {BATCH_SIZE})...")
             combined = {'imported': 0, 'failed': 0, 'errors': []}
 
