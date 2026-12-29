@@ -180,6 +180,9 @@ Accept: application/json
 GET {{baseUrl}}/api/event/participants?event_id={{event.response.body.$.event.id}}
 Accept: application/json
 
+### 18b. The roster as a spreadsheet, with times on the event's clock (expect 200, text/csv)
+GET {{baseUrl}}/api/event/participants?event_id={{event.response.body.$.event.id}}&format=csv
+
 ### 19. Clear your own check-in, as an organizer would by name (expect 200, checked_in_at null)
 PUT {{baseUrl}}/api/event/participants
 Content-Type: application/json

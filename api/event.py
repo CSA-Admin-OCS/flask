@@ -43,7 +43,9 @@ over 5 MB.
 
 Requests and expected results: api/event.http.
 """
+from datetime import timezone
 from functools import wraps
+from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, g, request
 from flask_restful import Api, Resource
@@ -51,6 +53,7 @@ from werkzeug.exceptions import HTTPException
 
 from __init__ import db
 from api.authorize import account_refusal, identify, token_required
+from api.csv_response import csv_response
 from api.request_body import json_object
 from model import account_types, event_rules
 from model.event import MESSAGES, Event, EventError
@@ -105,6 +108,16 @@ def caller():
 def with_viewer(event, user, **extra):
     """An answer about one event: the event as this caller may see it, and what they can do with it."""
     return {**extra, 'event': event.read(user), 'viewer': event.viewer(user)}
+
+
+def roster_rows(event, roster):
+    """The roster as spreadsheet rows, with times on the event's own clock."""
+    zone = ZoneInfo(event.timezone)
+
+    def local(moment):
+        return moment.replace(tzinfo=timezone.utc).astimezone(zone).strftime('%Y-%m-%d %H:%M') if moment else ''
+    return [['Name', 'User ID', 'Role', 'RSVP', f'RSVP at ({event.timezone})', f'Checked in at ({event.timezone})']] + [
+        [row.user.name, row.user.uid, row.role, row.rsvp, local(row.rsvp_at), local(row.checked_in_at)] for row in roster]
 
 
 class EventAPI:
@@ -202,9 +215,12 @@ class EventAPI:
 
     class _Participants(EventResource):  # The roster, for the event's managers
         @token_required()
-        def get(self):  # ?event_id=
+        def get(self):  # ?event_id=, and &format=csv for a sign-in sheet
             event = Event.find(request.args.get('event_id'), g.current_user, field='event_id')
-            return {'participants': [row.read() for row in event.roster(g.current_user)], 'counts': event.counts()}
+            roster = event.roster(g.current_user)
+            if request.args.get('format') == 'csv':
+                return csv_response(f'event-{event.id}-participants.csv', roster_rows(event, roster))
+            return {'participants': [row.read() for row in roster], 'counts': event.counts()}
 
         @token_required()
         def put(self):  # {event_id, uid, checked_in?, role?}: check someone in by name, or give them a role
