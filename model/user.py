@@ -708,14 +708,15 @@ class User(db.Model, UserMixin):
         return self
     
     # CRUD delete: remove self
-    # None
+    # returns True, or False when other rows (posts, microblogs) still need this user
     def delete(self):
         try:
             db.session.delete(self)
             db.session.commit()
+            return True
         except IntegrityError:
             db.session.rollback()
-        return None   
+            return False
     
     def save_pfp(self, image_data, filename):
         """For saving profile picture."""
