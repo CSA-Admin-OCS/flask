@@ -4,7 +4,7 @@ from flask_login import UserMixin
 from datetime import date, datetime, timedelta
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash, check_password_hash
-from werkzeug.exceptions import BadRequest
+from werkzeug.exceptions import BadRequest, Conflict
 import os
 import json
 import re
@@ -47,6 +47,11 @@ class InvalidUidError(BadRequest):
     """Raised by the model when a new uid breaks UID_RULE. It is a 400, so the API sends back
     {"message": UID_RULE} without any route handling it."""
     description = UID_RULE
+
+
+class UidTakenError(Conflict):
+    """Raised by the model when a new uid belongs to another account. It is a 409, sent back the same way."""
+    description = "That User ID is already taken"
 
 
 def meets_uid_rule(uid):
@@ -864,7 +869,11 @@ class User(db.Model, UserMixin):
                 raise InvalidUidError()
             self._uid = new_uid
             # Commit the UID change to the database
-            db.session.commit()
+            try:
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                raise UidTakenError()
 
         # If the UID has changed, update the directory name
         if old_uid != self._uid:
