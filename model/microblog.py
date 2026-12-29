@@ -7,6 +7,7 @@ from sqlalchemy import Text, JSON
 from sqlalchemy.orm.attributes import flag_modified
 from __init__ import db
 from datetime import datetime
+import hashlib
 import json
 
 
@@ -466,8 +467,10 @@ class Topic(db.Model):
   
    @staticmethod
    def get_by_page_path(page_path):
-       """Get topic by page path"""
-       return Topic.query.filter_by(_page_path=page_path).first()
+       """Get topic by page path; a slash more or less at either end is the same page"""
+       bare = page_path.strip('/')
+       paths = [page_path, bare, f'/{bare}', f'{bare}/', f'/{bare}/']
+       return Topic.query.filter(Topic._page_path.in_(paths)).first()
   
    @staticmethod
    def get_by_page_key(page_key):
@@ -485,6 +488,10 @@ class Topic(db.Model):
           
            # Create new topic
            new_topic = Topic(page_path=page_path, page_title=page_title, **kwargs)
+           if Topic.get_by_page_key(new_topic._page_key):
+               # A different page already has this key (/a/b and /a_b make the same one), so add a suffix
+               suffix = hashlib.sha256(page_path.encode()).hexdigest()[:8]
+               new_topic._page_key = f'{new_topic._page_key[:91]}_{suffix}'
            created_topic = new_topic.create()
           
            if created_topic is None:
