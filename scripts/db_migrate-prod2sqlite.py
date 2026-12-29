@@ -430,7 +430,7 @@ def load_topics(topics_data):
             if Topic.query.filter_by(_page_path=page_path).first():
                 print(f"  Topic '{page_path}' already exists, skipping.")
                 continue
-            Topic(
+            topic = Topic(
                 page_path=page_path,
                 page_title=topic_data.get('pageTitle') or topic_data.get('page_title'),
                 page_description=topic_data.get('pageDescription') or topic_data.get('page_description'),
@@ -441,7 +441,9 @@ def load_topics(topics_data):
                 moderated=topic_data.get('moderated', False),
                 max_posts_per_user=topic_data.get('maxPostsPerUser') or topic_data.get('max_posts_per_user', 10),
                 settings=topic_data.get('settings', {}),
-            ).create()
+            )
+            topic._is_active = topic_data.get('isActive', True)
+            topic.create()
             loaded += 1
         except Exception as e:
             print(f"  Error loading topic: {e}")
