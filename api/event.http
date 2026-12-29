@@ -27,6 +27,9 @@ Accept: application/json
 GET {{baseUrl}}/api/event
 Accept: application/json
 
+### 3b. The same public events as a calendar feed (expect 200, text/calendar; ?id= gives one event)
+GET {{baseUrl}}/api/event/calendar.ics
+
 ### 4. Create the event with the event front matter keys (pages#2089), as a draft (expect 201; 409 with the existing id if it already exists)
 # @name createEvent
 POST {{baseUrl}}/api/event
