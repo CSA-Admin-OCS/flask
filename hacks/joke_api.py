@@ -13,9 +13,15 @@ joke_api = Blueprint('joke_api', __name__,
 api = Api(joke_api)
 
 
+def _no_joke(joke_id):
+    return {'message': f'Joke {joke_id} not found'}, 404
+
+
 def _vote_response(joke_id, add_vote):
     try:
         add_vote(joke_id)
+    except IndexError:
+        return _no_joke(joke_id)
     except PermissionError as error:
         current_app.logger.error("Cannot update joke %s. Check the jokes file permissions: %s", joke_id, error)
         return {
@@ -39,7 +45,10 @@ class JokesAPI:
     # getJoke(id)
     class _ReadID(Resource):
         def get(self, id):
-            return jsonify(getJoke(id))
+            try:
+                return jsonify(getJoke(id))
+            except IndexError:
+                return _no_joke(id)
 
     # getRandomJoke()
     class _ReadRandom(Resource):
