@@ -176,10 +176,7 @@ class ExportAllData(Resource):
         users = User.query.all()
         result = []
         for user in users:
-            user_data = user.read()
-            # Include sections for each user
-            user_data['sections'] = [s.read() for s in user.sections]
-            result.append(user_data)
+            result.append(user.read())  # with their sections and the year of each
         return result
 
     def _export_topics(self):
@@ -472,16 +469,8 @@ class ImportAllData(Resource):
                 # Keep the account's active/verified state; the constructor leaves it inactive
                 user.restore_state(user_data)
 
-                # Add sections if provided
-                if 'sections' in user_data and user_data['sections']:
-                    for section_data in user_data['sections']:
-                        section_abbrev = section_data.get('abbreviation')
-                        if section_abbrev:
-                            section = Section.query.filter_by(_abbreviation=section_abbrev).first()
-                            if section:
-                                user.sections.append(section)
-
-                user.create()
+                if user.create():
+                    user.restore_sections(user_data)
                 imported += 1
             except Exception as e:
                 failed += 1
@@ -883,9 +872,7 @@ class ExportUsers(Resource):
 
         result = []
         for user in pagination.items:
-            user_data = user.read()
-            user_data['sections'] = [s.read() for s in user.sections]
-            result.append(user_data)
+            result.append(user.read())  # with their sections and the year of each
 
         return jsonify({
             'users': result,

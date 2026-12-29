@@ -89,9 +89,7 @@ def read_local_data_from_db():
             users = User.query.all()
             all_data['users'] = []
             for user in users:
-                user_data = user.read()
-                user_data['sections'] = [s.read() for s in user.sections]
-                all_data['users'].append(user_data)
+                all_data['users'].append(user.read())  # with their sections and the year of each
             print(f"    Found {len(all_data['users'])} users")
 
             topics = Topic.query.all()

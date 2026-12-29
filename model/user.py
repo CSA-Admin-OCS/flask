@@ -418,6 +418,18 @@ class User(db.Model, UserMixin):
         self.last_verified = datetime.fromisoformat(last_verified) if last_verified else None
         return self
 
+    def restore_sections(self, user_data):
+        """Put the user in the sections of an exported user (read()), each with the year it was exported
+        with, so a backup restore keeps their enrollment. Call after create()."""
+        for section_data in user_data.get('sections') or []:
+            section = Section.query.filter_by(_abbreviation=section_data.get('abbreviation')).first()
+            if section:
+                user_section = UserSection(user=self, section=section)
+                user_section.year = section_data.get('year')
+                db.session.add(user_section)
+        db.session.commit()
+        return self
+
     def is_last_active_essential(self):
         """True when this is the only active account of a role the system must keep."""
         return (self.active and self.role in account_types.essential_roles()
