@@ -663,7 +663,8 @@ class User(db.Model, UserMixin):
         pfp = inputs.get("pfp", None)
         grade_data = inputs.get("grade_data", None)
         ap_exam = inputs.get("ap_exam", None)
-        class_list = inputs.get("class", None) or inputs.get("_class", None)
+        # An empty list is a value too: it removes the last class
+        class_list = inputs.get("class", inputs.get("_class", None))
         school = inputs.get("school", None)
         # Password goes first: if the model rejects it, nothing else has changed yet.
         if password:

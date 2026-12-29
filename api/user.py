@@ -1138,7 +1138,7 @@ class UserAPI:
             else:
                 user = current_user
 
-            classes = body.get('class') or body.get('classes')
+            classes = body.get('class', body.get('classes'))
             if classes is None:
                 return {'message': 'class list is required for PUT'}, 400
             if isinstance(classes, str):
