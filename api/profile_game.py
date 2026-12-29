@@ -84,7 +84,7 @@ class ProfileGameAPI:
                 result = user.update_game_profile(game_profile)
             except ValueError:
                 # Incoming eventId is older than stored — return server data for reconciliation
-                return jsonify({'stale': True, 'game_profile': user.game_profile}), 409
+                return {'stale': True, 'game_profile': user.game_profile}, 409
 
             if result is None:
                 return {'message': 'Failed to update game profile'}, 500
