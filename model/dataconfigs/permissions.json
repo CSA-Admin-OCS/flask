@@ -133,7 +133,7 @@
     "/api/rfid/rooms/{}/events": { "GET": "staff" },
     "/api/rfid/tags": { "GET": "staff", "POST": "staff" },
     "/api/rfid/tags/{}": { "DELETE": "staff" },
-    "/api/section": { "POST": "admin", "DELETE": "admin" },
+    "/api/section": { "POST": "admin", "PUT": "admin", "DELETE": "admin" },
     "/api/snapshot": { "POST": "admin" },
     "/api/user": { "DELETE": "admin" },
     "/api/user/admin-create": { "POST": "staff" },
