@@ -491,6 +491,11 @@ The key files and directories in this project are in these online articles.
 - The base.html uses a combination of Bootstrap grid styling and custom CSS styling.  Grid styling in observation with the "<Col-3>" markers.  A Bootstrap Grid has a width of 12, thus four "Col-3" markers could fit on a Grid row.
 - A key purpose of this project is to embed links to other content.  The "href=" definition embeds hyperlinks into the rendered HTML.  The base.html file shows usage of "href={{github}}", the "{{github}}" is a Jinja2 variable.  Jinja2 variables are pre-processed by Python, a variable swap with value, before being sent to the browser.
 
+## Security check on pull requests
+
+Every pull request is scanned for committed keys, unescaped user text, unsafe handlers, vulnerable new dependencies and
+open routes. When the check fails, or to run it before you push, see [.github/security/README.md](.github/security/README.md).
+
 ## Database Management Workflow with Scripts
 
 Production runs on **MySQL (AWS RDS)**; local development runs on SQLite. Data moves

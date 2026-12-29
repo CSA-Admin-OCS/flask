@@ -1,0 +1,14 @@
+rules:
+  - id: jinja-unescaped
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      This prints a value as HTML without escaping it, so text a person saved can run as code in the page. Fix: remove
+      the safe filter. To hand data to JavaScript use {{ value | tojson }}.
+    metadata:
+      cwe: "CWE-79"
+    paths:
+      include: ["*.html"]
+    pattern-either:
+      - pattern-regex: \{\{[^{}\n]*\|\s*safe\b[^{}\n]*\}\}
+      - pattern-regex: \{%-?\s*autoescape\s+false

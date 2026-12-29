@@ -1,0 +1,9 @@
+<!-- Samples for jinja.yml. "ruleid" lines must be flagged, "ok" lines must not. -->
+<!-- ruleid: jinja-unescaped -->
+<p>{{ post.content | safe }}</p>
+<!-- ruleid: jinja-unescaped -->
+{% autoescape false %}
+<!-- ok: jinja-unescaped -->
+<p>{{ post.content }}</p>
+<!-- ok: jinja-unescaped -->
+<script>const post = {{ post | tojson }};</script>
