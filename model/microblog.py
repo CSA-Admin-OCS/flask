@@ -401,17 +401,24 @@ class Topic(db.Model):
            db.session.rollback()
            raise e
   
+   # The names read() gives the columns, so what a client reads it can also send back
+   _COLUMN_FOR = {
+       'pagePath': 'page_path', 'pageTitle': 'page_title', 'pageDescription': 'page_description',
+       'displayName': 'display_name', 'allowAnonymous': 'allow_anonymous',
+       'maxPostsPerUser': 'max_posts_per_user', 'isActive': 'is_active',
+   }
+
    def update(self, **kwargs):
        """Update topic settings"""
        try:
            for key, value in kwargs.items():
+               key = self._COLUMN_FOR.get(key, key)
                if hasattr(self, f'_{key}'):
                    setattr(self, f'_{key}', value)
                elif key == 'settings' and self._settings:
                    self._settings.update(value)
                else:
-                   self._settings = self._settings or {}
-                   self._settings[key] = value
+                   self._settings = {**(self._settings or {}), key: value}
           
            self._updated_at = datetime.utcnow()
            db.session.commit()
