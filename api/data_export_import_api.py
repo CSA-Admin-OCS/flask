@@ -548,9 +548,8 @@ class ImportAllData(Resource):
                 microblog = MicroBlog(
                     user_id=user.id,
                     content=mb_data.get('content'),
-                    topic_id=topic_id,
-                    data=mb_data.get('data', {})
-                )
+                    topic_id=topic_id
+                ).restore(mb_data)
                 microblog.create()
                 imported += 1
             except Exception as e:

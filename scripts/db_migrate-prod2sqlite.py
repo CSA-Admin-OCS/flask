@@ -483,8 +483,7 @@ def load_microblogs(microblogs_data, user_uid_map=None):
                 user_id=user.id,
                 content=content,
                 topic_id=topic_id,
-                data=mb_data.get('data', {}),
-            ).create()
+            ).restore(mb_data).create()
             loaded += 1
         except Exception as e:
             print(f"  Error loading microblog: {e}")
