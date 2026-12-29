@@ -27,11 +27,11 @@ def create_test_user():
             name="Test User",
             uid="testuser",
             password="Test123!",  # follows the password rule in model/user.py
-            role="Student"
+            role="User"
         )
         
         # Save to database
-        user.create()
+        user.create().activate()  # an inactive account cannot log in
         
         print("\n" + "="*50)
         print("✅ TEST USER CREATED SUCCESSFULLY!")
@@ -39,7 +39,7 @@ def create_test_user():
         print(f"Username: testuser")
         print(f"Password: Test123!")
         print(f"Name: Test User")
-        print(f"Role: Student")
+        print(f"Role: User")
         print("="*50)
         print("\n📌 Use these credentials to log in to your frontend!")
 
