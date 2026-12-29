@@ -463,6 +463,11 @@ summarize." as its summary and a quality_score of 1.
 # ENDPOINTS
 # =============================================================================
 
+def _caller_uid():
+    """The signed-in user's uid. Outside production these routes ask for no login, so there may be none."""
+    return getattr(getattr(g, 'current_user', None), 'uid', 'dev-user')
+
+
 class GeminiAPI:
     class _Ask(Resource):
         """
@@ -484,7 +489,6 @@ class GeminiAPI:
             Returns:
                 JSON response from Gemini API or error message
             """
-            current_user = g.current_user
             body = json_object()
 
             # Validate request body
@@ -522,7 +526,7 @@ class GeminiAPI:
             }
 
             # Log the request for auditing purposes
-            current_app.logger.info(f"User {current_user.uid} made a Gemini API request")
+            current_app.logger.info(f"User {_caller_uid()} made a Gemini API request")
 
             try:
                 current_app.logger.info(f"Making request to Gemini API: {endpoint}")
@@ -575,7 +579,7 @@ class GeminiAPI:
                     return {
                         'success': True,
                         'text': generated_text,
-                        'user': current_user.uid
+                        'user': _caller_uid()
                     }
                 except (KeyError, IndexError) as e:
                     current_app.logger.error(f"Error parsing Gemini response: {e}")
@@ -774,14 +778,13 @@ class GeminiAPI:
 
             Returns detailed information about the request and response.
             """
-            current_user = g.current_user
             body = json_object()
 
             api_key = app.config.get('GEMINI_API_KEY')
             server = app.config.get('GEMINI_SERVER')
 
             debug_info = {
-                'user': current_user.uid,
+                'user': _caller_uid(),
                 'config_check': {
                     'api_key_present': bool(api_key),
                     'api_key_length': len(api_key) if api_key else 0,
