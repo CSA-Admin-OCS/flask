@@ -503,6 +503,7 @@ class ImportAllData(Resource):
                     max_posts_per_user=topic_data.get('maxPostsPerUser') or topic_data.get('max_posts_per_user', 10),
                     settings=topic_data.get('settings', {})
                 )
+                topic._is_active = topic_data.get('isActive', True)
                 topic.create()
                 imported += 1
             except Exception as e:
