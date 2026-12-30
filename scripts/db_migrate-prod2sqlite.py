@@ -614,6 +614,9 @@ def load_feedback(feedback_data):
                 github_username=fb_data.get('github_username'),
             )
             feedback.github_issue_url = fb_data.get('github_issue_url')
+            created_at = _parse_dt(fb_data.get('created_at'))
+            if created_at:
+                feedback.created_at = created_at
             feedback.create()
             loaded += 1
         except Exception as e:
@@ -705,6 +708,10 @@ def _parse_dt(value):
     try:
         return datetime.fromisoformat(str(value).replace('Z', '+00:00'))
     except (TypeError, ValueError):
+        pass
+    try:  # jsonify writes a datetime this way: Tue, 02 Sep 2025 08:30:00 GMT
+        return datetime.strptime(str(value), '%a, %d %b %Y %H:%M:%S GMT')
+    except ValueError:
         return None
 
 
