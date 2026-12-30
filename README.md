@@ -337,7 +337,7 @@ HTTPYac is needed for that.
 | PUT, DELETE | `/api/event/rsvp` | signed in | RSVP (going, or the waitlist when it is full) or cancel (`{event_id}`) |
 | GET | `/api/event/checkin?event_id=N` | the event's managers | The check-in code for the screen, new every 5 minutes |
 | POST | `/api/event/checkin` | signed in | Check in with that code (`{event_id, code}`) |
-| GET, PUT, DELETE | `/api/event/participants` | the event's managers | The roster; check someone in by name or give them a role (`{event_id, uid, checked_in, role}`); remove them |
+| GET, PUT, DELETE | `/api/event/participants` | the event's managers | The roster (`?event_id=N`, and `&format=csv` for a spreadsheet); check someone in by name or give them a role (`{event_id, uid, checked_in, role}`); remove them |
 | POST, PUT, DELETE | `/api/event/files` | the event's managers | Add a file (`{event_id, group, kind, name, content, alt}`) or a video link (`{..., link}`), change a photo's alt text (`{id, alt}`), remove one (`{id}`) |
 | GET, POST | `/api/export/events`, `/api/export/import/events` | Admin | The events bundle a migration copies |
 
