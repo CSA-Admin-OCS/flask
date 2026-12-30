@@ -235,6 +235,11 @@ lists every member. Enrolling in the same room again switches the period, and
 `DELETE /api/presence/enroll/me/<room_id>` leaves it. A room without a schedule
 takes `"period_name": null`, meaning every period.
 
+Attendance over a range of dates (steps 46-49, `api/presence_report.py`): Teachers and Admins read a room's report
+(`GET /api/presence/rooms/<id>/report?from=YYYY-MM-DD&to=YYYY-MM-DD`, or with `&format=csv` for a spreadsheet), and any
+logged-in user reads their own (`GET /api/presence/attendance/me`). Only finished periods that someone tapped in, or that
+a Teacher or Admin started, are in a report, so a day when nobody tapped is missing rather than full of absences.
+
 #### Event system sequence
 
 Open [api/event.http](api/event.http). It walks through the Event Service top to bottom:

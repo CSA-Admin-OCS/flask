@@ -38,6 +38,7 @@ from api.user_preferences import user_preferences_api
 from api.snapshot_proxy import snapshot_proxy
 from api.rfid_api import rfid_api
 from api.presence_api import presence_api
+import api.presence_report  # noqa: F401  attendance reports, on the presence blueprint
 from api.event import event_api
 import api.event_calendar  # noqa: F401  the .ics feed, on the events blueprint
 from api.jarvis_api import jarvis_api
