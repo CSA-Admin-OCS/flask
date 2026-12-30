@@ -64,6 +64,22 @@ class MicroBlog(db.Model):
        self._timestamp = datetime.utcnow()
 
 
+   def restore(self, record):
+       """Take the JSON data and the dates from an exported post, so a backup restore keeps them.
+       read() puts the keys of the JSON data next to the post's own. Call before create(); no commit."""
+       own = {'id', 'userId', 'userName', 'userUid', 'content', 'topicId', 'topicKey', 'topicPath',
+              'timestamp', 'updatedAt', 'characterCount'}
+       data = {key: value for key, value in record.items() if key not in own}
+       if isinstance(data.get('data'), dict):
+           data.update(data.pop('data'))
+       self._data = data
+       if record.get('timestamp'):
+           self._timestamp = datetime.fromisoformat(record['timestamp'])
+       if record.get('updatedAt'):
+           self._updated_at = datetime.fromisoformat(record['updatedAt'])
+       return self
+
+
    def create(self):
        """Create a new micro blog post in the database"""
        try:
