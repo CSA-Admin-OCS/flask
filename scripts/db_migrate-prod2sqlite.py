@@ -372,7 +372,7 @@ def load_sections(sections_data):
 
 
 def load_users(users_data):
-    from model.user import User, Section
+    from model.user import User
 
     loaded = skipped = 0
     for user_data in users_data:
@@ -400,14 +400,8 @@ def load_users(users_data):
             # Keep the account's active/verified state; the constructor leaves it inactive
             user.restore_state(user_data)
 
-            for section_data in user_data.get('sections', []):
-                abbrev = section_data.get('abbreviation')
-                if abbrev:
-                    section = Section.query.filter_by(_abbreviation=abbrev).first()
-                    if section:
-                        user.sections.append(section)
-
-            user.create()
+            if user.create():
+                user.restore_sections(user_data)
             loaded += 1
         except Exception as e:
             print(f"  Error loading user {user_data.get('uid')}: {e}")
