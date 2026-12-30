@@ -15,6 +15,7 @@ from model.google_token import verified_google_email
 from model.github import GitHubUser
 import os
 import flask_login
+from api import reset_code as reset_code_api
 
 user_api = Blueprint('user_api', __name__,
                    url_prefix='/api')
@@ -1055,6 +1056,7 @@ class UserAPI:
     api.add_resource(_SignOutElsewhere, '/user/sessions/revoke')
     api.add_resource(_GradeData, '/grade_data')
     api.add_resource(_APExam, '/apexam')
+    reset_code_api.register(api)
     api.add_resource(_School, '/school')
     api.add_resource(_ResetPasswordVerified, '/reset-password')
     api.add_resource(_VerifyAccount, '/user/<string:uid>/verify')

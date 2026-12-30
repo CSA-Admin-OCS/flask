@@ -116,6 +116,9 @@
                     {% if user.active and user.id != current_user.id and user.deactivation_blocker(current_user) is none %}
                     <button class="btn btn-secondary status-btn" data-uid="{{ user.uid }}" data-action="deactivate">Deactivate</button>
                     {% endif %}
+                    {% if may_issue_reset_code(current_user, user) is none %}
+                    <button class="btn btn-outline-warning reset-code-btn" data-uid="{{ user.uid }}">Reset Code</button>
+                    {% endif %}
                     {% endif %}
                     {% if current_user.is_admin() %}
                     {% if user.deletion_blocker(current_user) is none %}
@@ -380,6 +383,29 @@
                     .catch(error => {
                         console.error("Error resetting password:", error);
                         alert("Error resetting password.");
+                    });
+            });
+        });
+
+        // Issue a one-time code the person uses on the Support page to choose a new password
+        document.querySelectorAll(".reset-code-btn").forEach(button => {
+            button.addEventListener("click", function () {
+                const uid = this.dataset.uid;
+                if (!confirm(`Issue a password reset code for ${uid}?`)) return;
+                fetch("/api/reset-code", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ uid }),
+                })
+                    .then(response => response.json().then(data => ({ ok: response.ok, data })))
+                    .then(({ ok, data }) => {
+                        if (!ok) throw new Error(data.message || "Could not issue a code");
+                        prompt(`Give this code to ${uid}. It works once, for ${data.minutes} minutes. ` +
+                               "They enter it on the Support page under Password Reset.", data.code);
+                    })
+                    .catch(error => {
+                        console.error("Error issuing a reset code:", error);
+                        alert(error.message || "Error issuing a reset code.");
                     });
             });
         });

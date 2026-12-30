@@ -46,7 +46,8 @@ from api.jarvis_api import jarvis_api
 
 # database Initialization functions
 from model.user import User, initUsers
-from model import account_types, guest_window
+import click
+from model import account_types, guest_window, reset_code
 from model.user import Section;
 from model.github import GitHubUser
 from model.feedback import Feedback
@@ -317,6 +318,16 @@ def generate_data():
     initPersonas()
     initPersonaUsers()
     seed_schedules()  # presence schedules from model/presence_schedules.json
+
+# For an admin who is locked out, with no other admin to issue a code: run it on the server
+@custom_cli.command('reset_code')
+@click.argument('uid')
+def issue_reset_code(uid):
+    if User.query.filter_by(_uid=uid).first() is None:
+        raise click.ClickException(f"User {uid} not found")
+    code = reset_code.issue(uid, by_admin=True)
+    app.logger.info("AUDIT reset_code_issued uid=%r by=server_command", uid)
+    click.echo(f"Reset code for {uid} (works once, {reset_code.CODE_SECONDS // 60} minutes): {code}")
 
 # Register the custom command group with the Flask application
 app.cli.add_command(custom_cli)
