@@ -4,7 +4,7 @@ Handles CRUD operations for micro blog posts, replies, reactions, and topics
 """
 from flask import Blueprint, request, jsonify, g
 from flask_restful import Api, Resource
-from api.authorize import token_required
+from api.authorize import account_refusal, identify, token_required
 from model import account_types
 from model.microblog import MicroBlog, Topic
 from __init__ import db
@@ -465,14 +465,10 @@ class TopicAPI:
       
        def get(self, page_key):
            """Get microblogs for a specific page (public endpoint with optional auth)"""
-           # Get current user if authenticated (optional)
-           current_user = None
-           try:
-               # Try to get user from token if provided, but don't require it
-               from api.authorize import get_current_user
-               current_user = get_current_user()
-           except:
-               pass  # No auth provided, continue as anonymous
+           # Get current user if authenticated (optional); an account that may not be used is anonymous
+           current_user, _ = identify()
+           if current_user and account_refusal(current_user, deactivate_expired=False):
+               current_user = None
           
            # Query parameters
            limit = request.args.get('limit', 20, type=int)
