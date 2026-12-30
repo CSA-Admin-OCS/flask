@@ -1,0 +1,184 @@
+# Python patterns behind real security bugs in this repository. Which callers may reach a route is checked by
+# scripts/verify/verify_permissions.py, not here.
+rules:
+  - id: flask-role-from-request
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A role is read from the request, so the caller chooses their own role. Fix: use g.current_user.role, or keep this
+      on a route guarded with @auth_required for the Admin role.
+    paths:
+      exclude: ["/scripts/**"]
+    metadata:
+      cwe: "CWE-269"
+    patterns:
+      - pattern-either:
+          - pattern: $BODY.get("$KEY", ...)
+          - pattern: $BODY["$KEY"]
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: (?i)^(_?role|is_?admin|is_?teacher)$
+      - metavariable-regex:
+          metavariable: $BODY
+          regex: ^(request\..*|body|data|payload|json_data|req|args|form)$
+      - pattern-not-inside: |
+          @auth_required(...)
+          def $F(...): ...
+      - pattern-not: $BODY["$KEY"] = ...
+
+  - id: flask-account-from-request
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This handler takes the account to act on ($KEY) from the request and never looks at who is signed in, so any
+      caller can act as, or on, someone else. Fix: use g.current_user, or check that the caller owns the record or is a
+      teacher or admin first.
+    paths:
+      exclude: ["/scripts/**"]
+    metadata:
+      cwe: "CWE-639"
+    patterns:
+      - pattern-inside: |
+          def $F(...):
+              ...
+      - pattern-either:
+          - pattern: $BODY.get("$KEY", ...)
+          - pattern: $BODY["$KEY"]
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: (?i)^(_?uid|user_?id|owner_?id|author_?id|sender_?id|student_?id|user_?name)$
+      - metavariable-regex:
+          metavariable: $BODY
+          regex: ^(request\..*|body|data|payload|json_data|req|args|form)$
+      - pattern-not-inside: |
+          def $F(...):
+              ...
+              current_user
+              ...
+      - pattern-not-inside: |
+          def $F(...):
+              ...
+              g.current_user
+              ...
+      - pattern-not-inside: |
+          def $F(...):
+              ...
+              <... current_user ...>
+              ...
+      - pattern-not-inside: |
+          def $F(...):
+              ...
+              <... g.current_user ...>
+              ...
+      - pattern-not-inside: |
+          @auth_required(...)
+          def $F(...): ...
+
+  - id: flask-path-from-request
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A file path is built from a value a person chose (a request field, a uid, a file name), so ../../.env can reach
+      files outside the folder. Fix: pass the name through secure_filename, then compare os.path.realpath of the result
+      with the folder, as _pfp_path in model/pfp.py does.
+    paths:
+      exclude: ["/scripts/**"]
+    metadata:
+      cwe: "CWE-22"
+    mode: taint
+    pattern-sources:
+      - pattern: request.$ANY
+      - patterns:
+          - pattern: $OBJ.$FIELD
+          - metavariable-regex:
+              metavariable: $FIELD
+              regex: ^(_?uid|filename|old_uid|new_uid)$
+      - patterns:
+          - pattern-inside: |
+              def $F(..., $PARAM, ...):
+                  ...
+          - metavariable-regex:
+              metavariable: $PARAM
+              regex: ^(\w*uid|user_?name|filename|file_name|name)$
+          - focus-metavariable: $PARAM
+    pattern-sanitizers:
+      - pattern: secure_filename(...)
+      - pattern: os.path.basename(...)
+      - pattern: int(...)
+      - pattern: safe_join(...)
+      - pattern: os.path.realpath(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.path.join($ROOT, ..., $SINK, ...)
+              - pattern: open($SINK, ...)
+              - pattern: send_file($SINK, ...)
+              - pattern: os.remove($SINK)
+              - pattern: shutil.rmtree($SINK, ...)
+              - pattern: Path($SINK)
+          - pattern-not-inside: os.path.realpath(...)
+          - focus-metavariable: $SINK
+
+  - id: flask-starts-a-program
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A route starts a program on the server. If any part of the command or of the code it runs comes from the request,
+      the caller controls the server and the keys in its .env. Fix: send student code to the runner container
+      (runner/runner.py), which has no keys and no network.
+    metadata:
+      cwe: "CWE-78"
+    paths:
+      exclude: ["/.github/**", "/scripts/**", "/runner/**", "/host.py"]
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.run($COMMAND, ...)
+          - pattern: subprocess.Popen($COMMAND, ...)
+          - pattern: subprocess.call($COMMAND, ...)
+          - pattern: subprocess.check_output($COMMAND, ...)
+          - pattern: subprocess.check_call($COMMAND, ...)
+      # ["git", "status"] is the same command every time.
+      - metavariable-regex:
+          metavariable: $COMMAND
+          regex: ^(?!\[(\s*(["'])[^"']*\2\s*,?)*\s*\]$)
+
+  - id: flask-unescaped-template
+    languages: [python]
+    severity: ERROR
+    message: >-
+      This skips Jinja's escaping, so text a person saved can run as code in the page. Fix: pass the value to
+      render_template with a .html file and print it as {{ value }}.
+    metadata:
+      cwe: "CWE-79"
+    pattern-either:
+      - patterns:
+          - pattern: Markup($X)
+          - pattern-not: Markup("...")
+      - patterns:
+          - pattern: render_template_string($X, ...)
+          - pattern-not: render_template_string("...", ...)
+
+  - id: flask-csv-raw-text
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Rows are written to a CSV as they are. A cell that starts with = + - or @ runs as a formula when a teacher opens
+      the file in a spreadsheet. Fix: pass each text cell through a helper whose name says so, such as csv_cell(value),
+      that puts a ' in front of those characters.
+    paths:
+      exclude: ["/scripts/**"]
+    metadata:
+      cwe: "CWE-1236"
+    patterns:
+      - pattern-inside: |
+          import csv
+          ...
+      - pattern-either:
+          - pattern: $W.writerow($ROW)
+          - pattern: $W.writerows($ROW)
+      - metavariable-pattern:
+          metavariable: $ROW
+          patterns:
+            - pattern-not-regex: (?i)(csv_?cell|escape|sanitize)\w*\(
+            - pattern-not-regex: ^\[\s*(["'][^"']*["']\s*,?\s*)*\]$
+      - focus-metavariable: $ROW

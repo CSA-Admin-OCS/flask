@@ -1,0 +1,176 @@
+# Looks for security problems in every pull request. What each job checks, what to do when one fails and what they all
+# miss: .github/security/README.md
+name: Security
+
+on:
+  # Never pull_request_target: that would run code from a fork with this repository's secrets and write access.
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '27 11 * * 1' # Mondays: the week's changes again, and CodeQL's newest rules on all of the code
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  EVENT: ${{ github.event_name }}
+  BEFORE: ${{ github.event.before }}
+
+# Pull requests from forks get a read-only token and no secrets, so no job here needs more. Copies of this repository
+# skip the push and weekly runs.
+jobs:
+  secrets:
+    name: Secrets
+    if: github.event_name == 'pull_request' || github.repository_owner == 'Open-Coding-Society'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The program itself, because gitleaks' own action asks organizations for a license key.
+      - name: Install gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+      # Every commit, not only the result: a key that a later commit deletes can still be read in the history.
+      - name: Scan the new commits
+        env:
+          # Attributes from an empty tree: a .gitattributes in the pull request can not hide a file as binary.
+          GIT_ATTR_SOURCE: 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+        run: |
+          base=$(.github/security/compare_base.sh)
+          "$RUNNER_TEMP/gitleaks" git . --config .github/security/gitleaks.toml --redact --no-banner --exit-code 0 \
+            --log-opts="--remerge-diff $base..HEAD" --report-format sarif --report-path "$RUNNER_TEMP/secrets.sarif"
+          python3 .github/security/report.py findings "$RUNNER_TEMP/secrets.sarif" --note \
+            "If it is real, treat it as stolen: make a new one and switch the old one off now, then keep the new one in .env. Deleting the line is not enough, because the commit stays readable."
+      - name: Show new exceptions for secrets
+        if: ${{ !cancelled() }}
+        run: python3 .github/security/report.py secret-exceptions "$(.github/security/compare_base.sh)"
+
+  code-rules:
+    name: Code rules
+    if: github.event_name == 'pull_request' || github.repository_owner == 'Open-Coding-Society'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          persist-credentials: false
+      - name: Test the rules and the scripts of this check
+        run: |
+          .github/security/scan_rules.sh test
+          python3 .github/security/test_report.py
+      - name: Scan for new problems
+        run: |
+          .github/security/scan_rules.sh new "$(.github/security/compare_base.sh)" "$RUNNER_TEMP/rules.sarif"
+          python3 .github/security/report.py findings "$RUNNER_TEMP/rules.sarif"
+      - name: Show new exceptions and edits to this check
+        if: ${{ !cancelled() }}
+        run: python3 .github/security/report.py exceptions "$(.github/security/compare_base.sh)"
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    if: github.event_name == 'pull_request' || github.repository_owner == 'Open-Coding-Society'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # a fork's pull request gets read, and GitHub accepts its results all the same
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config: |
+            paths-ignore:
+              - .github/security/semgrep
+              - '**/*.min.js'
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+          output: ${{ runner.temp }}/codeql
+      - name: Fail on new problems of high severity
+        run: |
+          python3 .github/security/report.py findings --only-changed-since "$(.github/security/compare_base.sh)" \
+            "$RUNNER_TEMP"/codeql/*.sarif
+
+  dependencies:
+    name: New dependencies
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          config-file: ./.github/security/dependency-review.yml
+
+  tests:
+    name: Access tests
+    if: github.event_name == 'pull_request' || github.repository_owner == 'Open-Coding-Society'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      # verify_permissions.py is the one that matters most here: it calls every route without an account, and fails
+      # when a new or changed route does not match model/dataconfigs/permissions.json.
+      - name: Run the access checks
+        run: python scripts/verify/run_all.py
+
+  # The one check to require in the branch rules. It always runs, because GitHub lets a skipped required check pass.
+  security-gate:
+    name: security-gate
+    if: always() && (github.event_name == 'pull_request' || github.repository_owner == 'Open-Coding-Society')
+    needs: [secrets, code-rules, codeql, dependencies, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job has to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          # Only the dependency review may be skipped, and only outside pull requests, where there is nothing to compare.
+          jq --exit-status --arg event "$EVENT" \
+            'all(to_entries[]; .value.result == "success" or
+              (.value.result == "skipped" and .key == "dependencies" and $event != "pull_request"))' \
+            <<< "$RESULTS" > /dev/null ||
+            { echo "::error title=Security check failed::Open the job above that did not pass. How to fix it: .github/security/README.md"; exit 1; }
