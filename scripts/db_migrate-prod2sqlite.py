@@ -529,7 +529,7 @@ def load_posts(posts_data, user_uid_map=None):
                 page_url=post_data.get('pageUrl') or post_data.get('page_url'),
                 page_title=post_data.get('pageTitle') or post_data.get('page_title'),
             )
-            created = post.create()
+            created = post.restore_dates(post_data).create()
             if created:
                 old_id = post_data.get('id')
                 if old_id:
@@ -539,7 +539,8 @@ def load_posts(posts_data, user_uid_map=None):
             print(f"  Error loading post: {e}")
             skipped += 1
 
-    for reply_data in replies:
+    # Oldest first, so a reply to a reply finds its parent
+    for reply_data in sorted(replies, key=lambda reply: reply.get('id') or 0):
         try:
             user = _find_user(reply_data)
             if not user:
@@ -550,11 +551,13 @@ def load_posts(posts_data, user_uid_map=None):
             if not new_parent_id:
                 skipped += 1
                 continue
-            Post(
+            created = Post(
                 user_id=user.id,
                 content=reply_data.get('content'),
                 parent_id=new_parent_id,
-            ).create()
+            ).restore_dates(reply_data).create()
+            if created:
+                id_mapping[reply_data.get('id')] = created.id
             loaded += 1
         except Exception as e:
             print(f"  Error loading reply: {e}")

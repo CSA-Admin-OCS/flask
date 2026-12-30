@@ -67,6 +67,15 @@ class Post(db.Model):
         self._parent_id = parent_id
         self._timestamp = datetime.utcnow()
 
+    def restore_dates(self, record):
+        """Take the dates of an exported post (read()), so a backup restore keeps them.
+        Call before create(); no commit."""
+        if record.get('timestamp'):
+            self._timestamp = datetime.fromisoformat(record['timestamp'])
+        if record.get('updatedAt'):
+            self._updated_at = datetime.fromisoformat(record['updatedAt'])
+        return self
+
     def create(self):
         """Create a new post in the database"""
         try:
