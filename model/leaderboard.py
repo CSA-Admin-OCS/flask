@@ -72,18 +72,11 @@ class ScoreCounterEvent(db.Model):
 
 	@staticmethod
 	def get_all(game_name=None, limit=200):
-		query = ScoreCounterEvent.query.order_by(ScoreCounterEvent._timestamp.desc()).limit(limit)
-		events = query.all()
-
+		query = ScoreCounterEvent.query
 		if game_name:
-			filtered = []
-			for event in events:
-				payload = event._payload or {}
-				if payload.get('gameName') == game_name:
-					filtered.append(event)
-			return filtered
-
-		return events
+			# Before the limit, or a game's scores vanish once other games have newer ones
+			query = query.filter(ScoreCounterEvent._payload['gameName'].as_string() == game_name)
+		return query.order_by(ScoreCounterEvent._timestamp.desc()).limit(limit).all()
 
 
 class ElementaryLeaderboardEvent(db.Model):
@@ -148,16 +141,9 @@ class ElementaryLeaderboardEvent(db.Model):
 
 	@staticmethod
 	def get_all(game_name=None, limit=200):
-		query = ElementaryLeaderboardEvent.query.order_by(ElementaryLeaderboardEvent._timestamp.desc()).limit(limit)
-		events = query.all()
-
+		query = ElementaryLeaderboardEvent.query
 		if game_name:
-			filtered = []
-			for event in events:
-				payload = event._payload or {}
-				if payload.get('gameName') == game_name:
-					filtered.append(event)
-			return filtered
-
-		return events
+			# Before the limit, or a game's scores vanish once other games have newer ones
+			query = query.filter(ElementaryLeaderboardEvent._payload['gameName'].as_string() == game_name)
+		return query.order_by(ElementaryLeaderboardEvent._timestamp.desc()).limit(limit).all()
 
