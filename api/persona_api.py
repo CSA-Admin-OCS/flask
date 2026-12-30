@@ -2,6 +2,7 @@ import random
 
 from flask import Blueprint, g, jsonify
 from flask_restful import Api, Resource
+from sqlalchemy.exc import IntegrityError
 from api.authorize import auth_required, token_required
 from model import account_types
 from model.persona import Persona, UserPersona
@@ -411,20 +412,20 @@ class PersonaAPI:
 
             empathy_map = body.get('empathy_map')
 
-            # Create persona object
-            persona_obj = Persona(
-                _alias=alias,
-                _category=category,
-                _bio_map=bio_map,
-                _empathy_map=empathy_map
-            )
-
-            # Add to database
-            persona = persona_obj.create()
-            if persona:
-                return jsonify(persona.read())
-
-            return {'message': f'Failed to create persona {alias}, possibly duplicate alias'}, 400
+            try:
+                # Create persona object and add to database
+                persona = Persona(
+                    _alias=alias,
+                    _category=category,
+                    _bio_map=bio_map,
+                    _empathy_map=empathy_map
+                ).create()
+            except ValueError as e:  # the model refuses an unknown category
+                return {'message': str(e)}, 400
+            except IntegrityError:
+                db.session.rollback()
+                return {'message': f'Failed to create persona {alias}, possibly duplicate alias'}, 400
+            return jsonify(persona.read())
 
     class _Read(Resource):
         def get(self, id=None):
@@ -463,7 +464,11 @@ class PersonaAPI:
             if 'category' in body:
                 category = body.get('category')
                 if category:
-                    persona._category = category
+                    try:
+                        persona._category = category
+                    except ValueError as e:
+                        db.session.rollback()
+                        return {'message': str(e)}, 400
 
             if 'bio_map' in body:
                 bio_map = body.get('bio_map')
@@ -478,6 +483,9 @@ class PersonaAPI:
             try:
                 db.session.commit()
                 return jsonify(persona.read())
+            except IntegrityError:
+                db.session.rollback()
+                return {'message': 'Failed to update persona, possibly duplicate alias'}, 400
             except Exception as e:
                 db.session.rollback()
                 return {'message': f'Error updating persona: {str(e)}'}, 500
