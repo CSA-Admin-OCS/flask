@@ -535,7 +535,7 @@ class TopicAPI:
                    if topic:
                        microblogs = MicroBlog.get_by_topic(topic.id, limit)
                    else:
-                       return jsonify({'microblogs': [], 'count': 0, 'message': 'No topic found for this pagePath'}), 200
+                       return {'microblogs': [], 'count': 0, 'message': 'No topic found for this pagePath'}, 200
                elif user_id:
                    microblogs = MicroBlog.get_by_user(user_id, limit)
                else:
