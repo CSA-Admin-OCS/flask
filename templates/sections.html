@@ -21,8 +21,8 @@
                 <td>{{ section._abbreviation }}</td>
                 <td>{{ section._name }}</td>
                 <td>
-                    <button class="btn btn-primary edit-btn" data-id="{{ section.id }}">Edit</button>
                     {% if current_user.is_admin() %}
+                    <button class="btn btn-primary edit-btn" data-id="{{ section.id }}">Edit</button>
                     <button class="btn btn-danger delete-btn" data-id="{{ section.id }}">Delete</button>
                     {% endif %}
                 </td>
@@ -42,26 +42,33 @@
         // Initialize DataTables
         $("#sectionsTable").DataTable();
 
+        // Send one change to the section API, say how it went, and show the result
+        function sectionRequest(method, body, done, failed) {
+            fetch("/api/section", {
+                method: method,
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+            })
+                .then(async response => {
+                    const data = await response.json().catch(() => ({}));  // a delete answers with no body
+                    if (!response.ok) throw new Error(data.message || failed);
+                    alert(done);
+                    location.reload();
+                })
+                .catch(error => {
+                    console.error(failed, error);
+                    alert(error.message || failed);
+                });
+        }
+
         // Handle Add Section action
         $("#addSectionBtn").on("click", function () {
             const name = prompt("Enter section name:");
             const abbreviation = prompt("Enter section abbreviation:");
             
             if (name && abbreviation) {
-                fetch("/api/section/create", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ name: name, abbreviation: abbreviation })
-                })
-                    .then(response => response.json())
-                    .then(data => {
-                        alert(data.message || "Section created successfully.");
-                        location.reload();
-                    })
-                    .catch(error => {
-                        console.error("Error creating section:", error);
-                        alert("Error creating section.");
-                    });
+                sectionRequest("POST", { name: name, abbreviation: abbreviation },
+                    "Section created successfully.", "Error creating section.");
             }
         });
 
@@ -77,20 +84,8 @@
                 const newAbbr = prompt("Enter new section abbreviation:", currentAbbr);
                 
                 if (newName && newAbbr) {
-                    fetch(`/api/section/update/${id}`, {
-                        method: "PUT",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ name: newName, abbreviation: newAbbr })
-                    })
-                        .then(response => response.json())
-                        .then(data => {
-                            alert(data.message || "Section updated successfully.");
-                            location.reload();
-                        })
-                        .catch(error => {
-                            console.error("Error updating section:", error);
-                            alert("Error updating section.");
-                        });
+                    sectionRequest("PUT", { id: Number(id), name: newName, abbreviation: newAbbr },
+                        "Section updated successfully.", "Error updating section.");
                 }
             });
         });
@@ -100,19 +95,9 @@
             button.addEventListener("click", function () {
                 const id = this.dataset.id;
                 if (confirm("Are you sure you want to delete this section?")) {
-                    fetch(`/api/section/delete/${id}`, {
-                        method: "DELETE",
-                        headers: { "Content-Type": "application/json" },
-                    })
-                        .then(response => response.json())
-                        .then(data => {
-                            alert(data.message || "Section deleted successfully.");
-                            location.reload();
-                        })
-                        .catch(error => {
-                            console.error("Error deleting section:", error);
-                            alert("Error deleting section.");
-                        });
+                    const abbreviation = document.getElementById(`section-${id}`).children[1].textContent;
+                    sectionRequest("DELETE", { abbreviation: abbreviation },
+                        "Section deleted successfully.", "Error deleting section.");
                 }
             });
         });
