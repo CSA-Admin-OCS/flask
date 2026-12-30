@@ -39,6 +39,7 @@ from api.snapshot_proxy import snapshot_proxy
 from api.rfid_api import rfid_api
 from api.presence_api import presence_api
 from api.event import event_api
+import api.event_calendar  # noqa: F401  the .ics feed, on the events blueprint
 from api.jarvis_api import jarvis_api
 #from api.announcement import announcement_api ##temporary revert
 

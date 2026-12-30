@@ -18,6 +18,7 @@
     "GET /api/congrats",
     "GET /api/dynamic/leaderboard",
     "GET /api/event",
+    "GET /api/event/calendar.ics",
     "GET /api/event/files",
     "GET /api/event/options",
     "GET /api/events/ELEMENTARY_LEADERBOARD",

@@ -709,11 +709,11 @@ def main():
         with checking(36):
             from model import permissions
             missing = [f"{m} {r}" for m, r in requests if permissions.who_may_call(m, r) is None]
-            check(36, f"every one of the {len(requests)} new requests is covered by permissions.json", len(requests) == 19 and not missing, missing or len(requests))
-            public = {("GET", "/api/event"), ("GET", "/api/event/options"), ("GET", "/api/event/files")}
+            check(36, f"every one of the {len(requests)} new requests is covered by permissions.json", len(requests) == 20 and not missing, missing or len(requests))
+            public = {("GET", "/api/event"), ("GET", "/api/event/options"), ("GET", "/api/event/files"), ("GET", "/api/event/calendar.ics")}
             wrong = [f"{m} {r}: {permissions.who_may_call(m, r)}" for m, r in requests
                      if permissions.who_may_call(m, r) != ("anyone" if (m, r) in public else ["Admin", "Teacher"] if (m, r) == ("POST", "/api/event") else "signed_in")]
-            check(36, "3 public reads, create for Admin and Teacher, and the other 15 for any signed-in account", len(requests) == 19 and not wrong, wrong)
+            check(36, "4 public reads, create for Admin and Teacher, and the other 15 for any signed-in account", len(requests) == 20 and not wrong, wrong)
 
         with checking(37):
             from api.request_body import NotJsonObjectError

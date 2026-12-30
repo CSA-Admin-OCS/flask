@@ -27,7 +27,7 @@ Leaving draft the first time is publishing, which needs a role in publish_roles 
 
 Who may make each request (model/dataconfigs/permissions.json says the same):
 
-    anyone     GET /api/event, GET /api/event/options, GET /api/event/files
+    anyone     GET /api/event, GET /api/event/options, GET /api/event/files, GET /api/event/calendar.ics
                (a draft, and its files, reach only its managers; a login is read when there is one)
     staff      POST /api/event (Teacher and Admin, the staff_roles in account_types.json)
     signed in  every other request; whether the caller manages the event is checked in the model
