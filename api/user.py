@@ -902,6 +902,10 @@ class UserAPI:
             user = User.query.filter_by(_uid=uid).first()
             if user is None:
                 return {'message': f'User {uid} not found'}, 404
+            # The token proves a student check was passed for this user id, not that this account is a student's
+            if not account_types.resets_by_student_check(user.role):
+                current_app.logger.warning("AUDIT password_reset_refused uid=%r reason=account_type", uid)
+                return {'message': 'This account cannot be reset this way. Ask an administrator.'}, 403
 
             updated = user.update({'password': password})
             if updated is None:

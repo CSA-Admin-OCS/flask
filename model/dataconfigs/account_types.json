@@ -9,6 +9,7 @@
   "account_types": {
     "student": {
       "role": "User",
+      "resets_by_student_check": true,
       "google_verified_domains": ["stu.powayusd.com"],
       "google_signin_domains": ["stu.powayusd.com", "powayusd.com"],
       "google_prompt": "Please sign in with your school Google account to verify you're a Poway USD student or teacher.",

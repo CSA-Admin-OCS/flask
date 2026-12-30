@@ -8,6 +8,8 @@ Each account type has:
                            If empty, the account is created inactive until a Teacher/Admin
                            activates it. A Teacher/Admin can activate any account.
   staff_created            whether a Teacher/Admin may create this type directly
+  resets_by_student_check  optional. A forgotten password of this type may be reset with the student check. Any
+                           type without it (and any role that is not a type) is refused.
   verification_days        optional. How many days a Teacher/Admin's activation covers for this
                            type (a Mentor's 365). Without it the Teacher/Admin is asked, and
                            default_verification_days is the suggested answer.
@@ -105,6 +107,8 @@ def _check(data):
         for key in ("signup_label", "signup_note", "google_prompt"):
             if key in account_type and (not isinstance(account_type[key], str) or not account_type[key].strip()):
                 raise ValueError(f"account_types.json: {name}.{key} must be text that is not blank")
+        if not isinstance(account_type.get("resets_by_student_check", False), bool):
+            raise ValueError(f"account_types.json: {name}.resets_by_student_check must be true or false")
         if account_type.get("requires_open_window") and "window_max_minutes" not in account_type:
             raise ValueError(f"account_types.json: {name} needs window_max_minutes")
 
@@ -152,6 +156,12 @@ def fixed_verification_days(role):
         if account_type["role"] == role and account_type.get("verification_days"):
             return account_type["verification_days"]
     return None
+
+
+def resets_by_student_check(role):
+    """Whether an account with this role may be reset with the token from the student check (Spring's
+    /mvc/person/reset/oauth/verify). The token names only a user id, so Flask asks its own record."""
+    return any(t["role"] == role and t.get("resets_by_student_check") for t in _data["account_types"].values())
 
 
 def staff_created():
