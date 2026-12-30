@@ -43,6 +43,13 @@
                 {% endfor %}
             </select>
         </label>
+        <label class="mb-0">Course:
+            <select id="courseFilter" class="form-select d-inline-block w-auto">
+                <option value="">All</option>
+                <option value="none">No course</option>
+            </select>
+        </label>
+        <button type="button" class="btn btn-outline-secondary" id="usersCsv" title="Save the accounts shown as a spreadsheet">Download CSV</button>
     </div>
     {% endif %}
 
@@ -64,7 +71,7 @@
         <tbody>
             {% for user in user_data %}
             {% if user.id == current_user.id or is_staff %}
-            <tr id="user-{{ user.id }}" data-role="{{ user.role }}" data-active="{{ 'true' if user.active else 'false' }}">
+            <tr id="user-{{ user.id }}" data-role="{{ user.role }}" data-active="{{ 'true' if user.active else 'false' }}" data-courses='{{ user.sections|map(attribute="abbreviation")|list|tojson }}'>
                 <td>{{ user.id }}</td>
                 <td>{{ user.uid }}</td>
                 <td>{{ user.name }}</td>
@@ -149,6 +156,7 @@
 </div>
 {% endif %}
 
+<script src="{{ url_for('static', filename='js/user-table.js') }}"></script>
 <script>
     $(document).ready(function () {
         // Initialize DataTables
@@ -159,12 +167,13 @@
         // Filter by active state and role, read from each row's data attributes
         let statusFilter = "all";
         let roleFilter = "";
+        let courseFilter = "";
         $.fn.dataTable.ext.search.push(function (settings, data, dataIndex) {
             if (settings.nTable.id !== "userTable") return true;
             const row = table.row(dataIndex).node();
             const statusMatches = statusFilter === "all" || row.dataset.active === statusFilter;
             const roleMatches = roleFilter === "" || row.dataset.role === roleFilter;
-            return statusMatches && roleMatches;
+            return statusMatches && roleMatches && UserTable.matchesCourse(row, courseFilter);
         });
         document.querySelectorAll("#accountFilters [data-status]").forEach(button => {
             button.addEventListener("click", function () {
@@ -179,6 +188,17 @@
                 roleFilter = this.value;
                 table.draw();
             });
+        }
+        const courseSelect = document.getElementById("courseFilter");
+        if (courseSelect) {
+            UserTable.allCourses(table.rows().nodes().toArray()).forEach(course => courseSelect.add(new Option(course, course)));
+            courseSelect.addEventListener("change", function () {
+                courseFilter = this.value;
+                table.draw();
+            });
+            // The rows the filters and the search box leave, on every page, in the order shown
+            document.getElementById("usersCsv").addEventListener("click", () => UserTable.download(
+                UserTable.usersCsv(table.rows({ search: "applied", order: "applied" }).nodes().toArray()), "users.csv"));
         }
         // Function to fetch commits (DISABLED)
         /*
