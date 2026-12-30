@@ -132,11 +132,8 @@ class MicroBlog(db.Model):
                self._content = content
               
            if data is not None:
-               # Merge new data with existing data
-               if self._data:
-                   self._data.update(data)
-               else:
-                   self._data = data
+               # Merge into a new dict: a change inside the old one is not seen, so not saved
+               self._data = {**(self._data or {}), **data}
                   
            self._updated_at = datetime.utcnow()
            db.session.commit()
