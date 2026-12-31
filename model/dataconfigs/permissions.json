@@ -76,7 +76,8 @@
     "POST /api/ainpc/reset",
     "GET /api/ainpc/status/<session_id>",
     "GET /api/ainpc/test",
-    "POST /api/feedback/"
+    "POST /api/feedback/",
+    "POST /api/reset-code/redeem"
   ],
   "rate_limits": {
     "POST /api/ainpc/greeting": { "max": 20, "seconds": 60 },
@@ -84,7 +85,8 @@
     "POST /api/ainpc/reset": { "max": 20, "seconds": 60 },
     "GET /api/ainpc/status/<session_id>": { "max": 60, "seconds": 60 },
     "GET /api/ainpc/test": { "max": 60, "seconds": 60 },
-    "POST /api/feedback/": { "max": 20, "seconds": 3600 }
+    "POST /api/feedback/": { "max": 20, "seconds": 3600 },
+    "POST /api/reset-code/redeem": { "max": 10, "seconds": 900 }
   },
   "legacy_open": [],
   "open_in_development": [
@@ -130,6 +132,7 @@
     "/api/presence/rooms/{}": { "PUT": "staff", "DELETE": "staff" },
     "/api/presence/schedules": { "GET": "staff", "POST": "staff", "DELETE": "staff" },
     "/api/presence/schedules/{}": { "PUT": "staff" },
+    "/api/reset-code": { "POST": "staff" },
     "/api/rfid/claims": { "POST": "signed_in" },
     "/api/rfid/rooms/{}/events": { "GET": "staff" },
     "/api/rfid/tags": { "GET": "staff", "POST": "staff" },
