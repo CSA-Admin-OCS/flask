@@ -454,7 +454,8 @@ class UserAPI:
 
             # Read and then Delete the User object using custom methods
             user_json = _without_password(user.read())
-            user.delete()
+            if not user.delete():
+                return {'message': f'User {uid} was not deleted: they still have posts or other records'}, 409
             
             # 204 is the status code for delete with no json response
             return f"Deleted user: {user_json}", 204 # use 200 to test with Postman

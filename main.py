@@ -258,7 +258,8 @@ def delete_user(user_id):
         blocker = user.deletion_blocker(current_user)
         if blocker:
             return jsonify({'error': blocker[1]}), blocker[0]
-        user.delete()
+        if not user.delete():
+            return jsonify({'error': f'{user.uid} was not deleted: they still have posts or other records'}), 409
         return jsonify({'message': 'User deleted successfully'}), 200
     return jsonify({'error': 'User not found'}), 404
 
